@@ -2,7 +2,7 @@
 
 Chaukas AI is a workspace platform for **security**, **AI agents**, and **LLM systems**. The product is built module by module. Each module owns its tables, APIs, and UI, and sits on the same tenant, auth, and job platform.
 
-The repository today ships the platform foundation and the **Identity** module. Security, agent, and LLM modules are added here as they land.
+The repository today ships the platform foundation, the **Identity** module, and **Chaukas Deps**. Further security, agent, and LLM modules are added here as they land.
 
 ## Modules
 
@@ -10,6 +10,7 @@ The repository today ships the platform foundation and the **Identity** module. 
 | --- | --- | --- |
 | Platform | Shipped | FastAPI service, PostgreSQL, migrations, Celery, Redis rate limits, structured logging |
 | Identity | Shipped | Tenants, company profile, users, roles, permissions, bearer tokens, login |
+| Chaukas Deps | Shipped (reports) | Public GitHub repositories, `requirements*.txt` scan, health score, prioritized findings |
 | Security | Planned | Added in a later module |
 | AI agents | Planned | Added in a later module |
 | LLM systems | Planned | Added in a later module |
@@ -42,7 +43,7 @@ app/services/            Business logic
 app/jobs/                Celery tasks (*_job.py)
 db/migrations/           Alembic revisions
 db/seeds.py              Idempotent seed data
-web/                     React login app
+web/                     React app: dashboard, sidebar, profile, Chaukas Deps
 tests/                   pytest
 ```
 
@@ -67,7 +68,7 @@ python manage.py runserver
 API: `http://localhost:8000`  
 Docs (when `DEBUG=true`): `http://localhost:8000/docs`
 
-Login UI:
+Web app:
 
 ```bash
 cd web
@@ -75,7 +76,7 @@ npm install
 npm run dev
 ```
 
-UI: `http://localhost:5173`. Vite proxies `/api` to the API.
+UI: `http://localhost:5173`. Vite proxies `/api` to the API. After login the sidebar shows **Dashboard**, **Chaukas Deps**, and **Profile**.
 
 Optional, in other terminals:
 
@@ -132,6 +133,38 @@ curl -X POST localhost:8000/api/v1/auth/login \
   -d '{"email":"admin@example.com","password":"password123"}'
 ```
 
+## Chaukas Deps module
+
+Chaukas Deps is the first security module. It appears in the sidebar as **Chaukas Deps** (`/deps`). A workspace connects up to 10 public GitHub users or organizations, and can also add a single public repository by link. A scan then reads `requirements*.txt` and `requirements/*.txt` as text. Nothing from the repository is installed or executed.
+
+The scan checks five layers and stores a health score plus prioritized findings:
+
+| Layer | What it flags |
+| --- | --- |
+| Malware | Packages listed as malicious in OSV.dev |
+| Vulnerability | Known CVEs and GHSA records, with CISA KEV and EPSS when those feeds are available |
+| Pin | Requirements that are not pinned to an exact version |
+| Hash | Requirements that do not include hashes |
+| Cooldown | Releases newer than the workspace cooldown (7 days by default) |
+
+Only packages written in those requirement files are checked, not their transitive dependencies. A scan is capped at 400 requirement lines.
+
+The dashboard shows connected GitHub accounts, repositories scanned, average health score, and critical / high findings. A scan report is at `/deps/scans/{id}`.
+
+| Method | Path (under `/api/v1/deps`) | Permission |
+| --- | --- | --- |
+| GET | `/overview`, `/github`, `/repositories`, `/settings`, `/scans`, `/scans/{id}` | `deps:view` |
+| POST | `/scans` | `deps:scan` |
+| POST | `/github`, `/repositories` | `deps:manage` |
+| DELETE | `/github/{id}`, `/repositories/{id}` | `deps:manage` |
+| PATCH | `/settings` | `deps:manage` |
+
+Every workspace role can view Deps. `member` and `basic` can also start a scan. Connecting GitHub, adding repositories, and changing the cooldown need `deps:manage`. `admin`, `superadmin`, `site_admin`, and `job_admin` have that key.
+
+Scans go to a Celery worker (`python manage.py worker`). If no worker is running they run in a thread of the web process. GitHub allows 60 API requests an hour without a token; set `GITHUB_TOKEN` (public read only) to raise it. Not built yet: fix pull requests, private repositories, CI check, alerts.
+
+After pulling this module run `python manage.py db migrate` and `python manage.py db seed`.
+
 ## Configuration
 
 Settings load from `.env`. `.env` is not committed. `DATABASE_URL` overrides `config/database.yml`.
@@ -153,6 +186,7 @@ Settings load from `.env`. `.env` is not committed. `DATABASE_URL` overrides `co
 | `LOG_SQL` | `true` | Colored SQL lines |
 | `RATE_LIMIT_ENABLED` | `true` | Toggle rate limiting |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | `100` | Window size per user or IP |
+| `GITHUB_TOKEN` | empty | Optional public-read token for Chaukas Deps |
 
 ## Commands
 
@@ -182,6 +216,14 @@ Tables: `accounts`, `users`, `account_users`, `roles`, `account_user_roles`, `pe
 
 `admin`, `superadmin`, and `site_admin` bypass permission checks. Other roles use the keys stored on the access token and resolved again from the database for the current tenant.
 
+### Chaukas Deps
+
+Sidebar entry: **Chaukas Deps**. New modules register the same way in `web/src/modules.ts` and get a route in `web/src/layout/AppShell.tsx`.
+
+Tables: `github_connections`, `deps_repositories`, `deps_scans`, `deps_packages`, `deps_findings`, `audit_logs`. Every row is scoped by `account_id`.
+
+Code lives in `app/controllers/deps_controller.py`, `app/services/deps/`, and `app/jobs/deps_scan_job.py`. The UI is under `web/src/pages/deps/`.
+
 ## Adding a module
 
 1. Add models under `app/models/` and export them from `app/models/__init__.py`.
@@ -190,7 +232,7 @@ Tables: `accounts`, `users`, `account_users`, `roles`, `account_user_roles`, `pe
 4. Register routes in `config/routes.py`.
 5. Extend `db/seeds.py` if the module needs starter data.
 6. Add tests under `tests/`.
-7. If the module has UI, add it under `web/` without replacing the login flow.
+7. If the module has UI, add a sidebar entry in `web/src/modules.ts` and a page under `web/src/pages/`.
 8. Update the [Modules](#modules) table and add a subsection under [Module notes](#module-notes).
 
 Tenant-owned records include `account_id`. Authenticated routes call `authenticate_user()` and `require_permission(...)` where a permission applies.

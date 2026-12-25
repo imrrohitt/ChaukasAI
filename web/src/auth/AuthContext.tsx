@@ -8,9 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 import { login as apiLogin, getProfile, type UserData } from '../api/auth'
-
-const ACCESS_KEY = 'access_token'
-const REFRESH_KEY = 'refresh_token'
+import { ACCESS_KEY, REFRESH_KEY, SESSION_EXPIRED, clearTokens } from '../api/client'
 
 export type AuthContextValue = {
   user: UserData | null
@@ -36,7 +34,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const data = await apiLogin(email, password)
       localStorage.setItem(ACCESS_KEY, data.access_token)
       localStorage.setItem(REFRESH_KEY, data.refresh_token)
-      const profile = await getProfile(data.access_token)
+      const profile = await getProfile()
       setUser(profile)
       return profile
     } catch (e: unknown) {
@@ -48,22 +46,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const signOut = useCallback(() => {
-    localStorage.removeItem(ACCESS_KEY)
-    localStorage.removeItem(REFRESH_KEY)
+    clearTokens()
     setUser(null)
     setLoading(false)
     setError(null)
   }, [])
 
   useEffect(() => {
-    const token = localStorage.getItem(ACCESS_KEY)
-    if (!token) return
-    setLoading(true)
-    getProfile(token)
+    window.addEventListener(SESSION_EXPIRED, signOut)
+    return () => window.removeEventListener(SESSION_EXPIRED, signOut)
+  }, [signOut])
+
+  useEffect(() => {
+    if (!localStorage.getItem(ACCESS_KEY)) return
+    getProfile()
       .then(setUser)
       .catch(() => {
-        localStorage.removeItem(ACCESS_KEY)
-        localStorage.removeItem(REFRESH_KEY)
+        clearTokens()
         setUser(null)
       })
       .finally(() => setLoading(false))

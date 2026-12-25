@@ -283,7 +283,7 @@ def routes() -> None:
 def worker(queue: str) -> None:
     """Start Celery worker. Like sidekiq."""
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
-    subprocess.run(["celery", "-A", "config.celery", "worker", "-Q", queue, "-l", "info"], check=True)
+    subprocess.run(["celery", "-A", "config.celery", "worker", "-Q", queue, "-P", "threads", "-l", "info"], check=True)
 
 
 @cli.command()

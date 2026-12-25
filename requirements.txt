@@ -22,6 +22,8 @@ bcrypt==4.2.1
 
 # Background jobs
 celery[redis]==5.4.0
+# kombu 5.6+ needs redis-py 6.1+, which would stop the worker from starting
+kombu==5.5.4
 redis==5.2.1
 
 # Environment & CLI
@@ -34,5 +36,6 @@ pytest-asyncio==0.24.0
 httpx==0.28.1
 
 # Utilities
+packaging==26.4
 python-multipart==0.0.17
 pyyaml==6.0.2

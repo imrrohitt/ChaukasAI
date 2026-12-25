@@ -5,35 +5,11 @@ import { useAuth } from '../auth/AuthContext'
 export default function LoginPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const { signIn, signOut, loading, error, user } = useAuth()
+  const { signIn, loading, error } = useAuth()
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     await signIn(email, password)
-  }
-
-  if (user) {
-    return (
-      <div className="auth-page">
-        <div className="auth-body">
-          <div className="auth-card">
-            <div className="auth-card-header">
-              <h1>Signed in</h1>
-              <p>You are logged in to Chaukas</p>
-            </div>
-            <div className="auth-card-body">
-              <p className="signed-in-copy">
-                {user.name}
-                <span>{user.email}</span>
-              </p>
-              <button type="button" className="btn-primary" onClick={signOut}>
-                Sign out
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    )
   }
 
   return (

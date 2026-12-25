@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     CELERY_BROKER_URL: str = "redis://localhost:6379/2"
     CELERY_RESULT_BACKEND: str = "redis://localhost:6379/2"
 
+    # Chaukas Deps. Optional token only raises GitHub's rate limit (60/hour without it).
+    GITHUB_TOKEN: str = ""
+
     # Pagination
     DEFAULT_PAGE_SIZE: int = 20
     MAX_PAGE_SIZE: int = 100

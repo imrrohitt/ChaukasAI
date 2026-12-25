@@ -1,4 +1,4 @@
-const BASE = '/api/v1'
+import { api } from './client'
 
 export interface LoginResponse {
   access_token: string
@@ -23,25 +23,10 @@ export interface UserData {
   full_access?: boolean
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...options.headers },
-    ...options,
-  })
-  const json = await res.json()
-  if (!json.success) throw new Error(json.error || 'Request failed')
-  return json.data as T
-}
-
 export function login(email: string, password: string) {
-  return request<LoginResponse>('/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ email, password }),
-  })
+  return api<LoginResponse>('/auth/login', 'POST', { email, password })
 }
 
-export function getProfile(token: string) {
-  return request<UserData>('/profile', {
-    headers: { Authorization: `Bearer ${token}` },
-  })
+export function getProfile() {
+  return api<UserData>('/profile')
 }

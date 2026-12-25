@@ -38,6 +38,8 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
     result_expires=3600,  # seconds
+    # Other apps may share this Redis. Without a prefix this worker takes (and discards) their messages.
+    broker_transport_options={"global_keyprefix": "chaukas:"},
     task_queues={
         "default": {"exchange": "default", "routing_key": "default"},
         "mailers": {"exchange": "mailers", "routing_key": "mailers"},

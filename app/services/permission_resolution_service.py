@@ -52,6 +52,9 @@ PERMISSION_CATALOG: tuple[tuple[str, str, str], ...] = (
     ("kickoff", "process", "Review, approve, reject, convert role kickoffs to jobs (recruiter)"),
     ("hiring_structure", "view", "View hiring attributes and stage templates (structured hiring)"),
     ("hiring_structure", "manage", "Create and edit hiring attributes and stage templates"),
+    ("deps", "view", "View Chaukas Deps repositories and reports"),
+    ("deps", "scan", "Run dependency scans"),
+    ("deps", "manage", "Connect GitHub and change Deps settings"),
 )
 
 ALL_PERMISSION_KEYS: frozenset[str] = frozenset(permission_key(r, a) for r, a, _ in PERMISSION_CATALOG)
@@ -144,6 +147,13 @@ WORKSPACE_ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     "member": frozenset({permission_key("jobs", "view")}),
     "basic": frozenset({permission_key("jobs", "view")}),
 }
+
+
+WORKSPACE_ROLE_PERMISSIONS = {
+    slug: keys | {permission_key("deps", "view")} for slug, keys in WORKSPACE_ROLE_PERMISSIONS.items()
+}
+for _slug in ("member", "basic"):
+    WORKSPACE_ROLE_PERMISSIONS[_slug] |= {permission_key("deps", "scan")}
 
 
 class PermissionResolutionService:

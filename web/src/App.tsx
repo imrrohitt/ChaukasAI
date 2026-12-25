@@ -1,11 +1,21 @@
-import { AuthProvider } from './auth/AuthContext'
+import { AuthProvider, useAuth } from './auth/AuthContext'
+import AppShell from './layout/AppShell'
 import LoginPage from './pages/LoginPage'
 import './App.css'
+import './Shell.css'
+
+function Root() {
+  const { user, loading } = useAuth()
+  if (user) return <AppShell />
+  // Keep the login form mounted during sign-in so it can show errors.
+  if (loading && localStorage.getItem('access_token')) return <div className="boot">Loading…</div>
+  return <LoginPage />
+}
 
 export default function App() {
   return (
     <AuthProvider>
-      <LoginPage />
+      <Root />
     </AuthProvider>
   )
 }

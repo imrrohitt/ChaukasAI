@@ -119,17 +119,3 @@
 .auth-hint code {
   font-size: 12px;
 }
-
-.signed-in-copy {
-  margin: 0 0 20px;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.signed-in-copy span {
-  display: block;
-  margin-top: 4px;
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--text-secondary);
-}
