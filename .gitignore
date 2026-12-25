@@ -37,3 +37,8 @@ storage/*
 *.db
 celerybeat-schedule*
 .pytest_cache/
+
+# Frontend
+web/node_modules/
+web/dist/
+

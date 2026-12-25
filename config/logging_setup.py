@@ -154,6 +154,9 @@ def _want_color(settings: Any, process_name: str | None = None) -> bool:
         return True
     if hasattr(settings, "LOG_COLOR") and settings.LOG_COLOR is False:
         return False
+    # LOG_COLOR=true: keep ANSI colors even when stdout is not a TTY (IDE terminals, uvicorn reload).
+    if hasattr(settings, "LOG_COLOR") and settings.LOG_COLOR is True:
+        return True
     # Background workers often run without a TTY; still show colors when enabled (production-grade console).
     if process_name in ("worker", "beat") and getattr(settings, "LOG_COLOR_WORKER", True):
         return True
@@ -210,6 +213,10 @@ def configure_logging(
         handler.setFormatter(NiyamLogFormatter(use_color=use_color))
         handler.addFilter(_NiyamLogFilter())
         root.addHandler(handler)
+    else:
+        for handler in root.handlers:
+            if getattr(handler, _root_handler_token, None):
+                handler.setFormatter(NiyamLogFormatter(use_color=use_color))
 
     # App code
     logging.getLogger("app").setLevel(level)

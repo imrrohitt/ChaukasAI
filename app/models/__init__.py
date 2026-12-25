@@ -10,13 +10,23 @@ from app.models.concerns.soft_deletable import SoftDeletable
 from app.models.concerns.sluggable import Sluggable
 
 from app.models.user import User
-
-# When you add a new model (e.g. app/models/article.py), import and list it here:
-# from app.models.article import Article
-# __all__ = [..., "Article"]
+from app.models.account import Account
+from app.models.account_user import AccountUser
+from app.models.role import Role
+from app.models.account_user_role import AccountUserRole
+from app.models.permission import Permission
+from app.models.role_permission import RolePermission
+from app.models.department import Department
 
 __all__ = [
     "User",
+    "Account",
+    "AccountUser",
+    "Role",
+    "AccountUserRole",
+    "Permission",
+    "RolePermission",
+    "Department",
     "BaseModel",
     "Timestampable",
     "SoftDeletable",

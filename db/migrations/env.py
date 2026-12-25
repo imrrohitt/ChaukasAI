@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from config.database import Base
 from config.settings import get_settings
 from config.database_yml import build_database_url
+import app.models  # noqa: F401  — register models on Base.metadata
 
 config = context.config
 if config.config_file_name is not None:

@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     LOG_COLOR: bool = True
     LOG_COLOR_WORKER: bool = True
-    LOG_SQL: bool = False
+    LOG_SQL: bool = True
 
     # Database
     DATABASE_URL: str = "postgresql://postgres:postgres@localhost:5432/myapp"

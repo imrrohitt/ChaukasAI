@@ -19,6 +19,7 @@ from sqlalchemy.pool import StaticPool
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "sqlite:///:memory:")
 
 from config.database import Base, get_db
+import app.models  # noqa: F401
 from main import app
 
 if "sqlite" in TEST_DATABASE_URL:

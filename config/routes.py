@@ -101,11 +101,28 @@ def namespace(app: "FastAPI", prefix: str) -> Iterator[APIRouter]:
 def draw_routes(app: "FastAPI") -> None:
     """Register all application routes (Rails: config/routes.rb)."""
     from app.controllers.auth_controller import AuthController
-    from app.controllers.users_controller import UsersController
+    from app.controllers.profile_controller import ProfileController
+    from app.controllers.account_members_controller import AccountMembersController
+    from app.controllers.account_organization_settings_controller import AccountOrganizationSettingsController
+    from app.controllers.reference_controller import ReferenceController
 
     with namespace(app, "/api/v1") as router:
-        router.add_api_route("/auth/register", _wrap(AuthController, "register", lambda c: c.register()), methods=["POST"])
         router.add_api_route("/auth/login", _wrap(AuthController, "login", lambda c: c.login()), methods=["POST"])
         router.add_api_route("/auth/refresh", _wrap(AuthController, "refresh", lambda c: c.refresh()), methods=["POST"])
-        router.add_api_route("/auth/me", _wrap(AuthController, "me", lambda c: c.me()), methods=["GET"])
-        resources(router, "/users", UsersController, only=["index", "show", "update", "destroy"])
+        router.add_api_route("/profile", _wrap(ProfileController, "show", lambda c: c.show()), methods=["GET"])
+        router.add_api_route("/account/members", _wrap(AccountMembersController, "index", lambda c: c.index()), methods=["GET"])
+        router.add_api_route(
+            "/account/organization_settings",
+            _wrap(AccountOrganizationSettingsController, "show", lambda c: c.show()),
+            methods=["GET"],
+        )
+        router.add_api_route(
+            "/account/organization_settings",
+            _wrap(AccountOrganizationSettingsController, "update", lambda c: c.update()),
+            methods=["PATCH"],
+        )
+        router.add_api_route(
+            "/reference/countries",
+            _wrap(ReferenceController, "countries", lambda c: c.countries()),
+            methods=["GET"],
+        )

@@ -1,9 +1,8 @@
 """
 Pydantic schemas for request/response validation and serialization only.
-Rails equivalent: strong parameters + serializers. All CRUD goes through SQLAlchemy models.
 """
 
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr
 
 
 class PaginationMeta(BaseModel):
@@ -17,4 +16,13 @@ class PaginationMeta(BaseModel):
     has_prev: bool
 
 
-__all__ = ["PaginationMeta"]
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
+__all__ = ["PaginationMeta", "LoginRequest", "RefreshRequest"]
