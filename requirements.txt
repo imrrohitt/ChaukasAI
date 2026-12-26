@@ -26,7 +26,7 @@ bcrypt==4.2.1
 celery[redis]==5.4.0
 # kombu 5.6+ needs redis-py 6.1+, which would stop the worker from starting
 kombu==5.5.4
-redis==5.2.1
+redis==8.2.1
 
 # Environment & CLI
 python-dotenv==1.2.2
