@@ -3,6 +3,18 @@ import { api } from './client'
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info'
 export type Layer = 'malware' | 'vulnerability' | 'pin' | 'hash' | 'cooldown'
 
+export type SourceKey = 'osv' | 'pypi' | 'kev' | 'epss'
+
+export interface SourceUse {
+  status: 'ok' | 'unavailable' | 'not_needed'
+  checked: number
+  records?: number
+  found?: number
+  list_size?: number
+  matched?: number
+  scored?: number
+}
+
 export interface Scan {
   id: number
   repository: string
@@ -19,6 +31,7 @@ export interface Scan {
     severity?: Record<Severity, number>
     layers?: Record<Layer, number>
     notes?: string[]
+    sources?: Record<SourceKey, SourceUse>
   }
   cooldown_days: number
   created_at: string
@@ -57,6 +70,15 @@ export interface Token {
   last_used_at: string | null
   created_at: string
   source_count: number
+  repository_count: number
+}
+
+export interface TokenRepository {
+  full_name: string
+  private: boolean
+  language: string | null
+  connected: boolean
+  uses_this_token: boolean
 }
 
 export interface Source {
@@ -91,6 +113,8 @@ export interface Repository {
   source_id: number
   source: string
   token_name: string | null
+  token_id: number | null
+  mapped: boolean
   latest_scan: Scan | null
   scan_count: number
 }
@@ -153,6 +177,14 @@ export const depsApi = {
   tokens: () => api<Token[]>('/deps/tokens'),
   addToken: (name: string, token: string) => api<Token>('/deps/tokens', 'POST', { name, token }),
   deleteToken: (id: number) => api<null>(`/deps/tokens/${id}`, 'DELETE'),
+  updateToken: (id: number, changes: { name?: string; token?: string }) => api<Token>(`/deps/tokens/${id}`, 'PATCH', changes),
+  checkToken: (id: number) => api<Token>(`/deps/tokens/${id}/check`, 'POST'),
+  tokenRepositories: (id: number) =>
+    api<{ repositories: TokenRepository[]; truncated: boolean }>(`/deps/tokens/${id}/repositories`),
+  mapRepositories: (token_id: number | null, repositories: string[]) =>
+    api<{ mapped: number; failed: string[] }>('/deps/mapping', 'POST', { token_id, repositories }),
+  updateSource: (id: number, url: string, token_id: number | null) =>
+    api<Source>(`/deps/sources/${id}`, 'PATCH', { url, token_id }),
   sources: () => api<Source[]>('/deps/sources'),
   addSource: (url: string, token_id: number | null) => api<Source>('/deps/sources', 'POST', { url, token_id }),
   syncSource: (id: number) => api<Source>(`/deps/sources/${id}/sync`, 'POST'),

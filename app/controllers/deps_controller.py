@@ -25,6 +25,16 @@ class SourceRequest(BaseModel):
     token_id: int | None = None
 
 
+class TokenUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    token: SecretStr | None = None
+
+
+class MappingRequest(BaseModel):
+    token_id: int | None
+    repositories: list[str] = Field(min_length=1, max_length=50)
+
+
 class ScanRequest(BaseModel):
     repository_id: int
 
@@ -79,6 +89,30 @@ class DepsController(BaseController, Authenticatable):
         self._service("manage")  # refuse before reading a secret from the body
         body = await self._body(TokenRequest)
         return await self._run("manage", lambda s: s.add_token(body.name, body.token.get_secret_value()), status=201)
+
+    async def update_token(self):
+        self._service("manage")  # refuse before reading a secret from the body
+        token_id = self.request.path_params["id"]
+        body = await self._body(TokenUpdateRequest)
+        secret = body.token.get_secret_value() if body.token else None
+        return await self._run("manage", lambda s: s.update_token(token_id, body.name, secret))
+
+    async def check_token(self):
+        token_id = self.request.path_params["id"]
+        return await self._run("manage", lambda s: s.check_token(token_id))
+
+    async def token_repositories(self):
+        token_id = self.request.path_params["id"]
+        return await self._run("manage", lambda s: s.token_repositories(token_id))
+
+    async def map_repositories(self):
+        body = await self._body(MappingRequest)
+        return await self._run("manage", lambda s: s.map_repositories(body.token_id, body.repositories))
+
+    async def update_source(self):
+        source_id = self.request.path_params["id"]
+        body = await self._body(SourceRequest)
+        return await self._run("manage", lambda s: s.update_source(source_id, body.url, body.token_id))
 
     async def delete_token(self):
         token_id = self.request.path_params["id"]

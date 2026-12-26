@@ -137,6 +137,8 @@ curl -X POST localhost:8000/api/v1/auth/login \
 
 Chaukas Deps is the first security module (`/deps` in the sidebar). A company connects GitHub **sources**, a background job fetches their repositories, and a scan reads `requirements*.txt` and `requirements/*.txt` as text. Nothing from a repository is installed or executed.
 
+The sidebar has four pages under Chaukas Deps: **Overview** (`/deps`), **Tokens** (create, test, edit, delete), **GitHub** (add, edit, sync, delete) and **Repositories & scans** (scan, history, and mapping a token to particular repositories). A repository's mapped token overrides the token of the GitHub entry it came from.
+
 **Connecting GitHub** ("+ Add from GitHub"):
 
 1. Pick a saved token, add a new personal access token, or continue without one (public repositories only).
@@ -161,11 +163,15 @@ Only packages written in those requirement files are checked, not their transiti
 | --- | --- | --- |
 | GET | `/overview`, `/status`, `/tokens`, `/sources`, `/repositories`, `/repositories/{id}`, `/settings`, `/scans`, `/scans/{id}` | `deps:view` |
 | POST | `/scans`, `/sources/{id}/sync`, `/sources/{id}/scan` | `deps:scan` |
-| POST | `/tokens`, `/sources` | `deps:manage` |
+| POST | `/tokens`, `/tokens/{id}/check`, `/sources`, `/mapping` | `deps:manage` |
+| GET | `/tokens/{id}/repositories` | `deps:manage` |
+| PATCH | `/tokens/{id}`, `/sources/{id}` | `deps:manage` |
 | DELETE | `/tokens/{id}`, `/sources/{id}` | `deps:manage` |
 | PATCH | `/settings` | `deps:manage` |
 
 Every role can view. `member` and `basic` can also sync and scan. Tokens, sources and the cooldown need `deps:manage` (`admin`, `superadmin`, `site_admin`, `job_admin`).
+
+**What a scan is checked against.** OSV.dev (CVE, GHSA, PYSEC and malicious-package records), PyPI (versions and release dates), CISA KEV (actively exploited flaws) and EPSS (chance of exploitation). Each run records what these returned (`summary.sources`), the report shows it, and "i" buttons in the UI explain the terms. The texts live in `web/src/pages/deps/glossary.tsx`.
 
 **Scan history.** Every run is kept: score, findings, commit, who started it and how long it took. A repository's page (`/deps/repos/{id}`, API `GET /repositories/{id}`, permission `deps:view`) lists the runs with what each one added and fixed compared with the previous scored run, and charts the score. Disconnecting a source keeps the history, and a repository renamed on GitHub keeps it too.
 

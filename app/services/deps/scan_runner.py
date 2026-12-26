@@ -38,7 +38,7 @@ def run_scan(db: Session, scan_id: int) -> None:
         source = db.get(GithubSource, repo.source_id) if repo.source_id else None
         if not source or source.account_id != scan.account_id:
             raise github_client.GithubError("This repository is no longer connected", 409)
-        token = token_access.token_for(db, source)
+        token = token_access.token_for_repository(db, repo, source)
         with github_client.build_http_client() as http:
             github = github_client.GithubClient(http, token_access.secret(token))
             result, sha = _collect_and_analyze(github, http, repo, scan.cooldown_days)

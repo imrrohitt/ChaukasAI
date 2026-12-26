@@ -77,6 +77,10 @@ class DepsRepository(BaseModel):
     source_id: Mapped[Optional[int]] = mapped_column(
         PkType, ForeignKey("github_sources.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # A token chosen for this repository alone; NULL means "use the source's token".
+    token_id: Mapped[Optional[int]] = mapped_column(
+        PkType, ForeignKey("github_tokens.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     full_name: Mapped[str] = mapped_column(String(200), nullable=False)
     # GitHub's permanent id: a renamed repository keeps its scan history.
     github_id: Mapped[Optional[int]] = mapped_column(PkType, nullable=True)

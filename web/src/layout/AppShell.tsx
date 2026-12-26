@@ -4,7 +4,10 @@ import { MODULES } from '../modules'
 import { linkTo, usePath } from '../router'
 import DashboardPage from '../pages/DashboardPage'
 import ProfilePage from '../pages/ProfilePage'
-import DepsPage from '../pages/deps/DepsPage'
+import OverviewPage from '../pages/deps/OverviewPage'
+import TokensPage from '../pages/deps/TokensPage'
+import GithubPage from '../pages/deps/GithubPage'
+import RepositoriesPage from '../pages/deps/RepositoriesPage'
 import ReportPage from '../pages/deps/ReportPage'
 import RepoPage from '../pages/deps/RepoPage'
 
@@ -13,7 +16,10 @@ function page(path: string) {
   if (report) return <ReportPage key={report[1]} scanId={Number(report[1])} />
   const repo = path.match(/^\/deps\/repos\/(\d+)$/)
   if (repo) return <RepoPage key={repo[1]} repositoryId={Number(repo[1])} />
-  if (path === '/deps') return <DepsPage />
+  if (path === '/deps') return <OverviewPage />
+  if (path === '/deps/tokens') return <TokensPage />
+  if (path === '/deps/github') return <GithubPage />
+  if (path === '/deps/repositories') return <RepositoriesPage />
   if (path === '/profile') return <ProfilePage />
   if (path === '/') return <DashboardPage />
   return <h1>Page not found</h1>
@@ -45,7 +51,29 @@ export default function AppShell() {
         <nav>
           {item('/', 'Dashboard', '▦')}
           <div className="nav-group">Modules</div>
-          {MODULES.map((m) => item(m.path, m.label, m.icon))}
+          {MODULES.map((m) => (
+            <div key={m.path}>
+              <a {...linkTo(m.path)} className={path.startsWith(m.path) ? 'nav-item open' : 'nav-item'}>
+                <span aria-hidden="true">{m.icon}</span>
+                {m.label}
+              </a>
+              {path.startsWith(m.path) && (
+                <div className="subnav">
+                  {m.children.map((child) => {
+                    // Reports and repository history belong to the repositories page.
+                    const active =
+                      path === child.path ||
+                      (child.path === '/deps/repositories' && /^\/deps\/(repos|scans)\//.test(path))
+                    return (
+                      <a key={child.path} {...linkTo(child.path)} className={active ? 'nav-item active' : 'nav-item'} aria-current={active ? 'page' : undefined}>
+                        {child.label}
+                      </a>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          ))}
           <div className="nav-group">Account</div>
           {item('/profile', 'Profile', '◉')}
         </nav>

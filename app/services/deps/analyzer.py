@@ -104,6 +104,21 @@ def analyze(
     if epss is None:
         notes.append("EPSS scores were unavailable.")
 
+    # What this run was actually checked against, shown with the report.
+    matched_kev = set(cves) & (kev or set())
+    sources = {
+        "osv": {"status": "ok", "checked": len(raw_vulns), "records": sum(len(v) for v in raw_vulns.values())},
+        "pypi": {"status": "ok", "checked": len(pypi), "found": sum(info is not None for info in pypi.values())},
+        "kev": {
+            "status": "not_needed" if not cves else "unavailable" if kev is None else "ok",
+            "list_size": len(kev or ()), "checked": len(cves), "matched": len(matched_kev),
+        },
+        "epss": {
+            "status": "not_needed" if not cves else "unavailable" if epss is None else "ok",
+            "checked": len(cves), "scored": len(epss or {}),
+        },
+    }
+
     findings: list[dict[str, Any]] = []
     packages: list[dict[str, Any]] = []
     upgrades: dict[tuple[str, str | None], tuple[str | None, bool]] = {}
@@ -260,6 +275,7 @@ def analyze(
             "severity": {s: sum(1 for f in findings if f["severity"] == s) for s in adv.SEVERITY_ORDER},
             "layers": {l: sum(1 for f in findings if f["layer"] == l) for l in _LAYER_BASE},
             "notes": notes,
+            "sources": sources,
         },
     }
 

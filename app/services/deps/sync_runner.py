@@ -58,7 +58,7 @@ def _sync(db: Session, source: GithubSource, token, github: github_client.Github
     if source.kind == "repository":
         data = github.get_repository(source.target)
         source.target = data["full_name"]  # follows a rename
-        seen.add(_save(db, source, data))
+        seen.add(save_repository(db, source, data))
         source.avatar_url = (data.get("owner") or {}).get("avatar_url")
     else:
         owner = github.get_account(source.target)
@@ -66,14 +66,15 @@ def _sync(db: Session, source: GithubSource, token, github: github_client.Github
         pages = github.iter_repositories(source.target, source.account_type, token.github_login if token else None)
         for repos, truncated in pages:
             for data in repos:
-                seen.add(_save(db, source, data))
+                seen.add(save_repository(db, source, data))
             source.repo_count = len(seen)
             db.commit()  # the screen shows the count while the sync is still running
 
     # Repositories GitHub no longer returns leave this source (their scan history stays).
     if not truncated:
         for repo in DepsRepository.where(db, account_id=source.account_id, source_id=source.id):
-            if repo.id not in seen:
+            # A mapped repository may be one this source cannot see (private, own token).
+            if repo.id not in seen and repo.token_id is None:
                 repo.source_id = None
     db.flush()
     source.truncated = truncated
@@ -82,7 +83,7 @@ def _sync(db: Session, source: GithubSource, token, github: github_client.Github
     ).scalar_one()
 
 
-def _save(db: Session, source: GithubSource, data: dict) -> int:
+def save_repository(db: Session, source: GithubSource, data: dict) -> int:
     """Insert or refresh one repository and link it to this source."""
     for attempt in (1, 2):
         by_id = (

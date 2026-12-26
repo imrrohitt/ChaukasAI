@@ -8,10 +8,11 @@ type Access = 'saved' | 'new' | 'public'
 const NEW_TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new'
 
 /** Three steps: choose how to reach GitHub, say what to connect, watch it being fetched. */
-export default function AddSource({ tokens, sources, onClose, onChanged }: {
+export default function AddSource({ tokens, sources, onClose, onView, onChanged }: {
   tokens: Token[]
   sources: Source[]
   onClose: () => void
+  onView: () => void
   onChanged: () => Promise<void>
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -170,7 +171,7 @@ export default function AddSource({ tokens, sources, onClose, onChanged }: {
           )}
           <div className="modal-foot">
             <button type="button" className="btn-ghost" onClick={() => { setStep(2); setSourceId(null); setUrl('') }}>Add another</button>
-            <button type="button" className="btn-primary small" onClick={onClose}>
+            <button type="button" className="btn-primary small" onClick={source.sync_status === 'completed' ? onView : onClose}>
               {source.sync_status === 'completed' ? 'View repositories' : 'Close'}
             </button>
           </div>

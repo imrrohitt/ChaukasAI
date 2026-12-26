@@ -241,6 +241,11 @@ def test_scan_reports_all_four_layers(client, db, world):
     assert len(vulns) == 1
     assert vulns[0]["kev"] and vulns[0]["epss"] == 0.5 and vulns[0]["fixed_version"] == "3.0.14"
     assert "hunter2tok" not in str(report)
+    sources = report["summary"]["sources"]
+    assert sources["osv"]["checked"] == 4 and sources["osv"]["records"] == 3
+    assert sources["pypi"] == {"status": "ok", "checked": 4, "found": 4}
+    assert sources["kev"] == {"status": "ok", "list_size": 1, "checked": 1, "matched": 1}
+    assert sources["epss"] == {"status": "ok", "checked": 1, "scored": 1}
     assert DepsPackage.where(db, scan_id=report["id"])[0].name == "django"
     assert {a.action for a in AuditLog.all(db)} == {"github.source.add", "deps.scan"}
 
@@ -457,4 +462,66 @@ def test_renamed_repository_keeps_its_history(client, db, world):
     _data(client.post(f"/api/v1/deps/sources/{source['id']}/sync", headers=headers), 202)
     repos = _repos(client, headers)
     assert [(r["id"], r["full_name"], r["scan_count"]) for r in repos] == [(repo_id, "octo/app-v2", 1)]
+
+
+def test_token_edit_and_check(client, db, world):
+    _tenant(db, "acme", "a@example.com")
+    _tenant(db, "acme", "m@example.com", "member")
+    _tenant(db, "globex", "g@example.com")
+    admin, member, outsider = (_auth(client, e) for e in ("a@example.com", "m@example.com", "g@example.com"))
+    token = _token(client, admin)
+    url = f"/api/v1/deps/tokens/{token['id']}"
+    assert client.patch(url, headers=member, json={"name": "x"}).status_code == 403
+    assert client.patch(url, headers=outsider, json={"name": "x"}).status_code == 404
+    assert _data(client.patch(url, headers=admin, json={"name": "Renamed"}))["name"] == "Renamed"
+    replaced = _data(client.patch(url, headers=admin, json={"token": OTHER_GOOD}))
+    assert replaced["hint"] == OTHER_GOOD[-4:] and replaced["name"] == "Renamed"
+    assert token_vault.decrypt(GithubToken.all(db)[0].token_encrypted) == OTHER_GOOD
+    bad = client.patch(url, headers=admin, json={"token": "ghp_" + "z" * 36})
+    assert bad.status_code == 422 and "zzzz" not in bad.text
+    world["revoked"] = True
+    assert _data(client.post(f"{url}/check", headers=admin))["status"] == "invalid"
+    world["revoked"] = False
+    assert _data(client.post(f"{url}/check", headers=admin))["status"] == "active"
+
+
+def test_edit_source(client, db, world):
+    _tenant(db, "acme", "a@example.com")
+    headers = _auth(client, "a@example.com")
+    token = _token(client, headers)
+    source = _connect(client, headers)
+    url = f"/api/v1/deps/sources/{source['id']}"
+    updated = _data(client.patch(url, headers=headers, json={"url": "octo", "token_id": token["id"]}))
+    assert updated["token"]["id"] == token["id"] and updated["repo_count"] == 2
+    moved = _data(client.patch(url, headers=headers, json={"url": "else/lib", "token_id": None}))
+    assert (moved["kind"], moved["target"]) == ("repository", "else/lib")
+    assert [r["full_name"] for r in _repos(client, headers)] == ["else/lib"]
+
+
+def test_map_repositories_to_tokens(client, db, world):
+    _tenant(db, "acme", "a@example.com")
+    _tenant(db, "globex", "g@example.com")
+    headers, outsider = _auth(client, "a@example.com"), _auth(client, "g@example.com")
+    source = _connect(client, headers)  # public: only octo/app
+    token = _token(client, headers)
+    listing = _data(client.get(f"/api/v1/deps/tokens/{token['id']}/repositories", headers=headers))
+    assert [(r["full_name"], r["connected"], r["uses_this_token"]) for r in listing["repositories"]] == [
+        ("octo/app", True, False), ("octo/secret", False, False)
+    ]
+    body = {"token_id": token["id"], "repositories": ["octo/app", "octo/secret", "octo/missing"]}
+    assert client.post("/api/v1/deps/mapping", headers=outsider, json=body).status_code == 404
+    result = _data(client.post("/api/v1/deps/mapping", headers=headers, json=body))
+    assert result["mapped"] == 2 and result["failed"][0].startswith("octo/missing")
+    repos = {r["full_name"]: r for r in _repos(client, headers)}
+    assert all(r["mapped"] and r["token_name"] == "CI token" for r in repos.values())
+    assert _scan(client, headers, "octo/secret")["status"] == "completed"
+    # A public source cannot see the private one, but its sync must not drop a mapped repository.
+    _data(client.post(f"/api/v1/deps/sources/{source['id']}/sync", headers=headers), 202)
+    assert len(_repos(client, headers)) == 2
+    in_use = client.delete(f"/api/v1/deps/tokens/{token['id']}", headers=headers)
+    assert in_use.status_code == 409
+
+    _data(client.post("/api/v1/deps/mapping", headers=headers, json={"token_id": None, "repositories": ["octo/app"]}))
+    repos = {r["full_name"]: r for r in _repos(client, headers)}
+    assert not repos["octo/app"]["mapped"] and repos["octo/app"]["token_name"] is None
 

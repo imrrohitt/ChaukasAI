@@ -1,17 +1,17 @@
 import { useState } from 'react'
 import { errorMessage } from '../../api/client'
-import { depsApi, type Repository, type Source } from '../../api/deps'
+import { depsApi, type Repository, type Source, type Token } from '../../api/deps'
 import { linkTo } from '../../router'
 import { ago, isScanning, Score } from './shared'
 
 const PAGE_SIZE = 20
 
-export default function Repositories({ repositories, sources, sourceId, onSourceChange, canScan, onChanged }: {
+export default function Repositories({ repositories, sources, tokens, canScan, canManage, onChanged }: {
   repositories: Repository[]
   sources: Source[]
-  sourceId: number | null
-  onSourceChange: (id: number | null) => void
+  tokens: Token[]
   canScan: boolean
+  canManage: boolean
   onChanged: () => Promise<void>
 }) {
   const [search, setSearch] = useState('')
@@ -19,6 +19,22 @@ export default function Repositories({ repositories, sources, sourceId, onSource
   const [page, setPage] = useState(0)
   const [busy, setBusy] = useState<number | null>(null)
   const [error, setError] = useState('')
+  const [sourceId, setSourceId] = useState<number | null>(null)
+  const [notice, setNotice] = useState('')
+
+  /** Change which token reads one repository ("" goes back to the source's token). */
+  async function remap(repo: Repository, value: string) {
+    setError('')
+    setNotice('')
+    try {
+      const result = await depsApi.mapRepositories(value ? Number(value) : null, [repo.full_name])
+      if (result.failed.length) setError(result.failed.join('; '))
+      else setNotice(`${repo.full_name} now uses ${tokens.find((t) => String(t.id) === value)?.name ?? 'the default access'}.`)
+      await onChanged()
+    } catch (e) {
+      setError(errorMessage(e))
+    }
+  }
 
   async function scan(repo: Repository) {
     setBusy(repo.id)
@@ -49,7 +65,7 @@ export default function Repositories({ repositories, sources, sourceId, onSource
     <section className="panel">
       <div className="filters">
         <input aria-label="Search repositories" placeholder="Search repositories" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0) }} />
-        <select aria-label="Source" value={selected ?? ''} onChange={(e) => { onSourceChange(e.target.value ? Number(e.target.value) : null); setPage(0) }}>
+        <select aria-label="Source" value={selected ?? ''} onChange={(e) => { setSourceId(e.target.value ? Number(e.target.value) : null); setPage(0) }}>
           <option value="">All sources</option>
           {sources.map((s) => <option key={s.id} value={s.id}>{s.target}</option>)}
         </select>
@@ -59,13 +75,14 @@ export default function Repositories({ repositories, sources, sourceId, onSource
         </label>
       </div>
       {error && <div className="auth-error" role="alert">{error}</div>}
+      {notice && <div className="notice" role="status">{notice}</div>}
 
       {!visible.length ? (
         <p className="muted">{repositories.length ? 'No repository matches these filters.' : 'No repositories fetched yet.'}</p>
       ) : (
         <table className="repos">
           <thead>
-            <tr><th>Repository</th><th>Connected through</th><th>Last scan</th><th><span className="sr-only">Actions</span></th></tr>
+            <tr><th>Repository</th><th>Token used</th><th>Last scan</th><th><span className="sr-only">Actions</span></th></tr>
           </thead>
           <tbody>
             {visible.map((repo) => {
@@ -81,9 +98,16 @@ export default function Repositories({ repositories, sources, sourceId, onSource
                     {repo.archived && <span className="tag">archived</span>}
                     <small>{[repo.language, repo.pushed_at && `pushed ${ago(repo.pushed_at)}`].filter(Boolean).join(' · ')}</small>
                   </td>
-                  <td data-label="Connected through">
-                    {repo.token_name ? <>🔑 {repo.token_name}</> : '🌐 Public'}
-                    <small>{repo.source}</small>
+                  <td data-label="Token used">
+                    {canManage ? (
+                      <select className="map" aria-label={`Token for ${repo.full_name}`} value={repo.mapped ? String(repo.token_id) : ''} onChange={(e) => remap(repo, e.target.value)}>
+                        <option value="">
+                          {`Default: ${sources.find((x) => x.id === repo.source_id)?.token?.name ?? 'public, no token'}`}
+                        </option>
+                        {tokens.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                      </select>
+                    ) : repo.token_name ? <>🔑 {repo.token_name}</> : '🌐 Public'}
+                    <small>from {repo.source}</small>
                   </td>
                   <td data-label="Last scan">
                     {last ? <Score scan={last} /> : <span className="pill">Not scanned</span>}

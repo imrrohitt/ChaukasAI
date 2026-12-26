@@ -3,6 +3,8 @@ import { errorMessage } from '../../api/client'
 import { depsApi, type Finding, type Layer, type Report } from '../../api/deps'
 import { useAuth } from '../../auth/AuthContext'
 import { linkTo, navigate } from '../../router'
+import { CveHelp, DataSources, LAYER_HELP, ScoreHelp } from './glossary'
+import Info from './Info'
 import { scoreTone } from './shared'
 import './deps.css'
 
@@ -37,8 +39,16 @@ function Meta({ f }: { f: Finding }) {
           </a>
         </>
       )}
-      {f.epss !== null && ` · EPSS ${(f.epss * 100).toFixed(1)}%`}
-      {f.kev && ' · actively exploited'}
+      {f.epss !== null && (
+        <>
+          {` · EPSS ${(f.epss * 100).toFixed(1)}%`}
+          <Info label="EPSS">
+            <b>EPSS {(f.epss * 100).toFixed(1)}%</b>
+            <span>The estimated chance that this flaw is exploited somewhere in the next 30 days.</span>
+          </Info>
+        </>
+      )}
+      {f.kev && ' · actively exploited (on the CISA KEV list)'}
     </small>
   )
 }
@@ -85,7 +95,7 @@ export default function ReportPage({ scanId }: { scanId: number }) {
     }
   }, [scanId])
 
-  const home = <a className="btn-ghost" {...linkTo('/deps')}>← Repositories</a>
+  const home = <a className="btn-ghost" {...linkTo('/deps/repositories')}>← Repositories</a>
   if (error) return <>{home}<div className="auth-error" role="alert">{error}</div></>
   if (!report) return <p className="muted">Loading…</p>
 
@@ -120,7 +130,8 @@ export default function ReportPage({ scanId }: { scanId: number }) {
       {(report.status === 'queued' || report.status === 'running') && (
         <section className="panel" role="status">
           <h2>Scanning…</h2>
-          <p className="muted">Finding requirements.txt files and checking each package.</p>
+          <p className="muted">Finding requirements.txt files and checking each package against:</p>
+          <DataSources />
         </section>
       )}
       {report.status === 'failed' && <div className="auth-error" role="alert">{report.error}</div>}
@@ -134,7 +145,7 @@ export default function ReportPage({ scanId }: { scanId: number }) {
             </div>
             <div>
               <p>
-                <strong>{summary.package_count}</strong> packages in {summary.files?.join(', ')}
+                <strong>{summary.package_count}</strong> packages in {summary.files?.join(', ')} <ScoreHelp />
               </p>
               <p className="muted">
                 Points lost:{' '}
@@ -170,23 +181,40 @@ export default function ReportPage({ scanId }: { scanId: number }) {
             </section>
           )}
 
+          <section className="panel">
+            <h2>Checked against</h2>
+            {summary.sources ? (
+              <p className="muted">Live data fetched during this run, on {new Date(report.finished_at!).toLocaleString()}.</p>
+            ) : (
+              <p className="muted">This run is from before the details were recorded. Scan again to see what each source returned.</p>
+            )}
+            <DataSources used={summary.sources} />
+          </section>
+
           <div className="stats layers">
             {LAYERS.map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                className={layer === key ? 'stat selected' : 'stat'}
-                aria-pressed={layer === key}
-                onClick={() => setLayer(layer === key ? null : key)}
-              >
-                <span>{label}</span>
-                <b>{summary.layers?.[key] ?? 0}</b>
-              </button>
+              <div key={key} className="layer">
+                <button
+                  type="button"
+                  className={layer === key ? 'stat selected' : 'stat'}
+                  aria-pressed={layer === key}
+                  onClick={() => setLayer(layer === key ? null : key)}
+                >
+                  <span>{label}</span>
+                  <b>{summary.layers?.[key] ?? 0}</b>
+                </button>
+                <Info label={label}>
+                  <b>{label}</b>
+                  <span>{LAYER_HELP[key]}</span>
+                </Info>
+              </div>
             ))}
           </div>
 
           <section className="panel">
-            <h2>Fix these first</h2>
+            <h2>
+              Fix these first <CveHelp />
+            </h2>
             {!shown.length && <p className="muted">Nothing found in this layer.</p>}
             <ol className="findings">
               {groupFindings(shown).map((group) => {

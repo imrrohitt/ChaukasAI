@@ -14,7 +14,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.models.account import Account
 from app.models.deps import AuditLog, DepsFinding, DepsRepository, DepsScan, GithubSource, GithubToken
 from app.models.user import User
-from app.services.deps import dispatcher, github_client, token_vault
+from app.services.deps import dispatcher, github_client, sync_runner, token_vault
 
 DEFAULT_COOLDOWN_DAYS = 7
 QUEUE_TIMEOUT = timedelta(minutes=60)
@@ -88,7 +88,7 @@ class DepsService:
 
     # -- Tokens -------------------------------------------------------------
     @staticmethod
-    def _token_dict(row: GithubToken, source_count: int) -> dict:
+    def _token_dict(row: GithubToken, source_count: int, repo_count: int = 0) -> dict:
         # The token itself is never part of a response, only its last four characters.
         return {
             "id": row.id,
@@ -105,51 +105,84 @@ class DepsService:
             "last_used_at": _iso(row.last_used_at),
             "created_at": _iso(row.created_at),
             "source_count": source_count,
+            "repository_count": repo_count,
         }
 
     def tokens(self) -> list[dict]:
         used = [s.token_id for s in self._rows(GithubSource)]
-        return [self._token_dict(t, used.count(t.id)) for t in self._rows(GithubToken)]
+        mapped = [r.token_id for r in self._connected_repos()]
+        return [self._token_dict(t, used.count(t.id), mapped.count(t.id)) for t in self._rows(GithubToken)]
 
-    def add_token(self, name: str, value: str) -> dict:
-        name, value = name.strip(), value.strip()
+    def _check_name(self, name: str, own_id: int | None = None) -> str:
+        name = name.strip()
         if not name:
             raise DepsError("Give the token a name", 422)
-        if not TOKEN_RE.match(value):
-            raise DepsError("That does not look like a GitHub token (ghp_… or github_pat_…)", 422)
-        rows = self._rows(GithubToken)
-        if len(rows) >= MAX_TOKENS:
-            raise DepsError(f"A company can store at most {MAX_TOKENS} tokens", 409)
-        if any(r.name.lower() == name.lower() for r in rows):
+        if any(r.name.lower() == name.lower() and r.id != own_id for r in self._rows(GithubToken)):
             raise DepsError("A token with this name already exists", 409)
+        return name
+
+    @staticmethod
+    def _verify(row: GithubToken, value: str) -> None:
+        """Ask GitHub who the token belongs to and remember what it says about the token."""
         with github_client.build_http_client() as http:
             github = github_client.GithubClient(http, value)
             owner = github.get_token_owner()
-        row = GithubToken(
-            account_id=self.account_id,
-            created_by_user_id=self.user_id,
-            name=name,
-            token_encrypted=token_vault.encrypt(value),
-            token_hint=value[-4:],
-            github_login=owner["login"],
-            avatar_url=owner["avatar_url"],
-            scopes=(owner["scopes"] or "")[:500] or None,
-            status="active",
-            expires_at=_expiry(owner["expires"]),
-            rate_limit=github.rate_limit,
-            rate_remaining=github.rate_remaining,
-            last_used_at=_now(),
-            created_at=_now(),
-        )
+        row.github_login = owner["login"]
+        row.avatar_url = owner["avatar_url"]
+        row.scopes = (owner["scopes"] or "")[:500] or None
+        row.status, row.last_error = "active", None
+        row.expires_at = _expiry(owner["expires"])
+        row.rate_limit, row.rate_remaining = github.rate_limit, github.rate_remaining
+        row.last_used_at = _now()
+
+    @staticmethod
+    def _store(row: GithubToken, value: str) -> None:
+        value = value.strip()
+        if not TOKEN_RE.match(value):
+            raise DepsError("That does not look like a GitHub token (ghp_… or github_pat_…)", 422)
+        DepsService._verify(row, value)
+        row.token_encrypted = token_vault.encrypt(value)
+        row.token_hint = value[-4:]
+
+    def add_token(self, name: str, value: str) -> dict:
+        name = self._check_name(name)
+        if len(self._rows(GithubToken)) >= MAX_TOKENS:
+            raise DepsError(f"A company can store at most {MAX_TOKENS} tokens", 409)
+        row = GithubToken(account_id=self.account_id, created_by_user_id=self.user_id, name=name, created_at=_now())
+        self._store(row, value)
         self.db.add(row)
-        self._audit("github.token.add", f"{name} (@{owner['login']})")
+        self._audit("github.token.add", f"{name} (@{row.github_login})")
         self._commit("A token with this name already exists")
         return self._token_dict(row, 0)
+
+    def update_token(self, token_id: int, name: str | None, value: str | None) -> dict:
+        """Rename and/or replace the secret. Sources and mappings keep pointing at this entry."""
+        row = self._own(GithubToken, token_id, "Token not found")
+        if name is not None:
+            row.name = self._check_name(name, row.id)
+        if value:
+            self._store(row, value)
+        self._audit("github.token.update", f"{row.name}{' (secret replaced)' if value else ''}")
+        self._commit("A token with this name already exists")
+        return next(t for t in self.tokens() if t["id"] == row.id)
+
+    def check_token(self, token_id: int) -> dict:
+        row = self._own(GithubToken, token_id, "Token not found")
+        try:
+            self._verify(row, token_vault.decrypt(row.token_encrypted))
+        except github_client.GithubError as exc:
+            if not exc.bad_token:
+                raise
+            row.status, row.last_error = "invalid", str(exc)[:500]
+        self.db.commit()
+        return next(t for t in self.tokens() if t["id"] == row.id)
 
     def delete_token(self, token_id: int) -> None:
         row = self._own(GithubToken, token_id, "Token not found")
         if GithubSource.find_by(self.db, account_id=self.account_id, token_id=row.id):
-            raise DepsError("Disconnect the sources that use this token first", 409)
+            raise DepsError("Delete or change the GitHub entries that use this token first", 409)
+        if any(r.token_id == row.id for r in self._connected_repos()):
+            raise DepsError("Some repositories are mapped to this token. Change their token first", 409)
         self._audit("github.token.delete", row.name)
         self.db.delete(row)
         self.db.commit()
@@ -244,6 +277,41 @@ class DepsService:
         dispatcher.dispatch_sync(row.id)
         return self._source(row.id)
 
+    def update_source(self, source_id: int, url: str, token_id: int | None) -> dict:
+        """Point an entry at another link and/or token, then fetch again."""
+        row = self._own(GithubSource, source_id, "Source not found")
+        self._expire_stale()
+        if row.sync_status == "syncing":
+            raise DepsError("This source is syncing right now. Try again in a moment.", 409)
+        kind, target = github_client.parse_target(url)
+        token = self._own(GithubToken, token_id, "Token not found") if token_id is not None else None
+        with github_client.build_http_client() as http:
+            github = github_client.GithubClient(http, token_vault.decrypt(token.token_encrypted) if token else None)
+            if kind == "repository":
+                target = github.get_repository(target)["full_name"]
+            else:
+                target = github.get_account(target)["login"]
+        if any(
+            s.id != row.id and s.kind == kind and s.target.lower() == target.lower() for s in self._rows(GithubSource)
+        ):
+            raise DepsError("Another entry already connects this link", 409)
+        if (kind, target.lower()) != (row.kind, row.target.lower()):
+            self._unlink(row)
+            row.repo_count, row.synced_at, row.account_type, row.avatar_url = 0, None, None, None
+        row.kind, row.target, row.token_id = kind, target, token.id if token else None
+        self._queue_sync(row)
+        self._audit("github.source.update", f"{target} via {token.name if token else 'public access'}")
+        self._commit("Another entry already connects this link")
+        dispatcher.dispatch_sync(row.id)
+        return self._source(row.id)
+
+    def _unlink(self, source: GithubSource) -> set[str]:
+        """Take the source's repositories off the list (history stays). Returns their owners."""
+        linked = DepsRepository.where(self.db, account_id=self.account_id, source_id=source.id)
+        for repo in linked:
+            repo.source_id, repo.token_id = None, None
+        return {r.full_name.split("/")[0].lower() for r in linked}
+
     def _source(self, source_id: int) -> dict:
         self.db.expire_all()  # a fast job may already have updated the row
         return next(s for s in self.sources() if s["id"] == source_id)
@@ -261,10 +329,7 @@ class DepsService:
 
     def delete_source(self, source_id: int) -> None:
         row = self._own(GithubSource, source_id, "Source not found")
-        linked = DepsRepository.where(self.db, account_id=self.account_id, source_id=row.id)
-        owners = {r.full_name.split("/")[0].lower() for r in linked}
-        for repo in linked:
-            repo.source_id = None
+        owners = self._unlink(row)
         self._audit("github.source.delete", row.target)
         self.db.delete(row)
         # Another source may also cover some of these repositories: let it pick them up again.
@@ -304,7 +369,7 @@ class DepsService:
             source = sources.get(repo.source_id)
             if not source:
                 continue
-            token = tokens.get(source.token_id)
+            token = tokens.get(repo.token_id or source.token_id)
             items.append(
                 {
                     "id": repo.id,
@@ -320,6 +385,8 @@ class DepsService:
                     "source_id": source.id,
                     "source": source.target,
                     "token_name": token.name if token else None,
+                    "token_id": token.id if token else None,
+                    "mapped": repo.token_id is not None,
                     "latest_scan": latest.get(repo.id),
                     "scan_count": counts.get(repo.id, 0),
                 }
@@ -427,6 +494,88 @@ class DepsService:
         rows = self.db.execute(self._scan_rows().order_by(DepsScan.id.desc()).limit(limit)).all()
         return [self._scan_dict(scan, repo) for scan, repo in rows]
 
+    # -- Mapping -------------------------------------------------------------
+    def token_repositories(self, token_id: int) -> dict:
+        """What GitHub says this token can reach, marked with what is already connected."""
+        token = self._own(GithubToken, token_id, "Token not found")
+        secret = token_vault.decrypt(token.token_encrypted)
+        found: list[dict] = []
+        truncated = False
+        with github_client.build_http_client() as http:
+            for repos, truncated in github_client.GithubClient(http, secret).iter_accessible():
+                found.extend(repos)
+        connected = {r.full_name.lower(): r for r in self._connected_repos()}
+        sources = {s.id: s for s in self._rows(GithubSource)}
+        items = []
+        for data in found:
+            repo = connected.get(data["full_name"].lower())
+            effective = (repo.token_id or sources[repo.source_id].token_id) if repo else None
+            items.append(
+                {
+                    "full_name": data["full_name"],
+                    "private": bool(data.get("private")),
+                    "language": data.get("language"),
+                    "connected": repo is not None,
+                    "uses_this_token": effective == token.id,
+                }
+            )
+        return {"repositories": items, "truncated": truncated}
+
+    def map_repositories(self, token_id: int | None, full_names: list[str]) -> dict:
+        """Read these repositories with `token_id` from now on (None: back to the source's token).
+
+        A repository that was not connected yet is added as its own GitHub entry.
+        """
+        token = self._own(GithubToken, token_id, "Token not found") if token_id is not None else None
+        names = list(dict.fromkeys(github_client.parse_repository(n) for n in full_names))
+        connected = {r.full_name.lower(): r for r in self._connected_repos()}
+        if token is None:
+            for name in names:
+                if name.lower() in connected:
+                    connected[name.lower()].token_id = None
+            self._audit("deps.repository.unmap", ", ".join(names))
+            self.db.commit()
+            return {"mapped": len(names), "failed": []}
+
+        secret = token_vault.decrypt(token.token_encrypted)
+        sources = self._rows(GithubSource)
+        mapped, failed = 0, []
+        with github_client.build_http_client() as http:
+            github = github_client.GithubClient(http, secret)
+            for name in names:
+                try:
+                    data = github.get_repository(name)  # proves the token can read it
+                except github_client.GithubError as exc:
+                    if exc.bad_token:
+                        raise
+                    failed.append(f"{name}: {exc}")
+                    continue
+                repo = connected.get(data["full_name"].lower())
+                if repo is None:
+                    source = next(
+                        (s for s in sources if s.kind == "repository" and s.target.lower() == name.lower()), None
+                    )
+                    if source is None:
+                        if len(sources) >= MAX_SOURCES:
+                            failed.append(f"{name}: the limit of {MAX_SOURCES} GitHub entries is reached")
+                            continue
+                        source = GithubSource(
+                            account_id=self.account_id, created_by_user_id=self.user_id, kind="repository",
+                            target=data["full_name"], token_id=token.id, sync_status="completed", repo_count=1,
+                            truncated=False, sync_requested_at=_now(), synced_at=_now(), created_at=_now(),
+                            avatar_url=(data.get("owner") or {}).get("avatar_url"),
+                        )
+                        self.db.add(source)
+                        self.db.flush()
+                        sources.append(source)
+                    repo = self.db.get(DepsRepository, sync_runner.save_repository(self.db, source, data))
+                    repo.source_id = source.id
+                repo.token_id = token.id
+                mapped += 1
+        self._audit("deps.repository.map", f"{token.name}: {', '.join(names)}")
+        self._commit("These repositories were just changed. Try again.")
+        return {"mapped": mapped, "failed": failed}
+
     # -- History -------------------------------------------------------------
     def _history(self, repository_id: int) -> tuple[list[dict], dict[int, dict]]:
         """Every run of one repository, oldest first, each compared with the last run that produced a score.
@@ -485,7 +634,8 @@ class DepsService:
         self._expire_stale()
         repo = self._own(DepsRepository, repository_id, "Repository not found")
         source = self.db.get(GithubSource, repo.source_id) if repo.source_id else None
-        token = self.db.get(GithubToken, source.token_id) if source and source.token_id else None
+        token_id = repo.token_id or (source.token_id if source else None)
+        token = self.db.get(GithubToken, token_id) if token_id else None
         runs, _ = self._history(repo.id)
         return {
             "repository": {

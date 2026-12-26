@@ -3,6 +3,8 @@ import { errorMessage } from '../../api/client'
 import { depsApi, type History, type Run, type Severity } from '../../api/deps'
 import { useAuth } from '../../auth/AuthContext'
 import { linkTo } from '../../router'
+import { ScoreHelp } from './glossary'
+import Info from './Info'
 import ScoreTrend from './ScoreTrend'
 import { isScanning, Score } from './shared'
 import './deps.css'
@@ -55,7 +57,7 @@ export default function RepoPage({ repositoryId }: { repositoryId: number }) {
     }
   }
 
-  const back = <a className="btn-ghost" {...linkTo('/deps')}>← Repositories</a>
+  const back = <a className="btn-ghost" {...linkTo('/deps/repositories')}>← Repositories</a>
   if (!data) return error ? <>{back}<div className="auth-error" role="alert">{error}</div></> : <p className="muted">Loading…</p>
 
   const { repository, runs, total_runs } = data
@@ -100,7 +102,7 @@ export default function RepoPage({ repositoryId }: { repositoryId: number }) {
 
       {scored.length > 1 && (
         <section className="panel">
-          <h2>Health score over time</h2>
+          <h2>Health score over time <ScoreHelp /></h2>
           <ScoreTrend runs={scored} />
         </section>
       )}
@@ -112,7 +114,13 @@ export default function RepoPage({ repositoryId }: { repositoryId: number }) {
         ) : (
           <table className="repos">
             <thead>
-              <tr><th>Run</th><th>Score</th><th>Issues by severity</th><th>Compared with previous</th><th>Commit</th><th><span className="sr-only">Report</span></th></tr>
+              <tr><th>Run</th><th>Score</th><th>Issues by severity</th><th>
+                  Compared with previous{' '}
+                  <Info label="new and fixed">
+                    <b>New and fixed</b>
+                    <span>New: an issue this run found that the previous scored run did not. Fixed: one it found then and not now. It can also be new because it was published since, even if your code did not change.</span>
+                  </Info>
+                </th><th>Commit</th><th><span className="sr-only">Report</span></th></tr>
             </thead>
             <tbody>
               {runs.map((run) => (

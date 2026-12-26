@@ -136,6 +136,20 @@ class GithubClient:
             if not more:
                 return
 
+    def iter_accessible(self, max_pages: int = 10):
+        """Pages of every repository the token can reach: own, shared with it, and its organizations'."""
+        url: str | None = f"{API}/user/repos"
+        params: dict[str, Any] | None = {
+            "per_page": 100, "sort": "pushed", "affiliation": "owner,collaborator,organization_member",
+        }
+        for page in range(max_pages):
+            res = self._get(url, params)
+            url, params = res.links.get("next", {}).get("url"), None
+            more = bool(url and url.startswith(f"{API}/"))
+            yield res.json(), more and page == max_pages - 1
+            if not more:
+                return
+
     def get_repository(self, full_name: str) -> dict[str, Any]:
         if not FULL_NAME_RE.match(full_name):
             raise GithubError("Repository must look like owner/name", 422)
