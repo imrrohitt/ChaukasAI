@@ -1,19 +1,19 @@
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .spinner { display: inline-block; width: 11px; height: 11px; margin-right: 6px; vertical-align: -1px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.pill.info { background: #e0f2fe; color: #075985; }
+.pill.info { background: #dbeafe; color: #1e40af; }
 .bad, .stat b.bad { color: var(--error); }
 .worker { font-size: 12px; color: var(--text-secondary); }
 .worker::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #f59e0b; }
 .worker.on::before { background: #22c55e; }
-.notice { font-size: 13px; padding: 10px 12px; margin-bottom: 14px; border-radius: var(--radius-sm); background: #ecfeff; border: 1px solid #a5f3fc; }
+.notice { font-size: 13px; padding: 10px 12px; margin-bottom: 14px; border-radius: var(--radius-sm); background: #eff6ff; border: 1px solid #bfdbfe; }
 .warning { font-size: 12px; padding: 8px 10px; margin-bottom: 12px; border-radius: var(--radius-sm); background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
 
 .empty { text-align: center; background: var(--white); border: 1px dashed var(--gray-300); border-radius: var(--radius-lg); padding: 40px 20px; }
 .empty h2 { margin: 0 0 20px; font-size: 17px; }
 .how { list-style: none; padding: 0; margin: 0 0 24px; display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
 .how li { width: 200px; font-size: 13px; color: var(--text-secondary); background: var(--gray-50); border-radius: var(--radius-sm); padding: 14px; }
-.how b { display: block; margin: 0 auto 8px; width: 24px; height: 24px; line-height: 24px; border-radius: 50%; background: var(--teal); color: var(--white); }
+.how b { display: block; margin: 0 auto 8px; width: 24px; height: 24px; line-height: 24px; border-radius: 50%; background: var(--brand); color: var(--white); }
 
 .avatar { width: 40px; height: 40px; border-radius: 10px; flex-shrink: 0; display: grid; place-items: center; background: var(--gray-100); font-weight: 700; text-transform: uppercase; }
 .who img { border-radius: 10px; }
@@ -34,10 +34,10 @@
 .steps { list-style: none; display: flex; gap: 8px; padding: 0; margin: 16px 0; }
 .steps li { flex: 1; font-size: 12px; color: var(--text-muted); border-top: 3px solid var(--border); padding-top: 8px; }
 .steps li b { margin-right: 6px; }
-.steps li.now { color: var(--text-primary); font-weight: 600; border-color: var(--teal); }
-.steps li.past { color: var(--teal-hover); border-color: var(--teal); }
+.steps li.now { color: var(--text-primary); font-weight: 600; border-color: var(--brand); }
+.steps li.past { color: var(--brand-hover); border-color: var(--brand); }
 .choice { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px; margin-bottom: 8px; cursor: pointer; }
-.choice.picked { border-color: var(--teal); background: #f0fdff; }
+.choice.picked { border-color: var(--brand); background: #eff6ff; }
 .choice.off { opacity: 0.5; cursor: not-allowed; }
 .choice strong { display: block; font-size: 14px; }
 .choice small { display: block; font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
@@ -49,7 +49,7 @@
 .verified { font-size: 13px; padding: 10px 12px; background: #f0fdf4; border-radius: var(--radius-sm); }
 .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .fetching { text-align: center; }
-.fetching .big { display: block; font-size: 48px; line-height: 1.1; color: var(--teal-hover); }
+.fetching .big { display: block; font-size: 48px; line-height: 1.1; color: var(--brand-hover); }
 
 .external { margin-left: 6px; text-decoration: none; }
 .up { color: #166534; }
@@ -70,7 +70,7 @@
 
 .info { display: inline-block; vertical-align: middle; margin-left: 5px; }
 .info button { width: 16px; height: 16px; padding: 0; border: 1px solid var(--gray-300); border-radius: 50%; background: var(--white); color: var(--text-secondary); font: italic 700 11px/1 Georgia, serif; cursor: help; }
-.info button:hover, .info button:focus-visible { border-color: var(--teal); color: var(--teal-hover); }
+.info button:hover, .info button:focus-visible { border-color: var(--brand); color: var(--brand-hover); }
 .info-box { position: fixed; z-index: 50; display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: var(--radius-sm); background: var(--navy); color: var(--white); box-shadow: var(--shadow-lg); font: 400 12px/1.5 var(--font); text-align: left; text-transform: none; letter-spacing: 0; white-space: normal; }
 .info-box b { display: block; font-size: 13px; line-height: 1.4; margin: 0; }
 .info-box em { color: #7dd3fc; font-style: normal; font-weight: 600; }
@@ -91,7 +91,7 @@
 .help ol { padding-left: 18px; margin: 0; font-size: 13px; line-height: 1.6; }
 .help li { margin-bottom: 8px; }
 a.stat { text-decoration: none; }
-a.stat:hover { border-color: var(--teal); }
+a.stat:hover { border-color: var(--brand); }
 .repos .actions.end { flex-wrap: wrap; }
 .repos .auth-error, .repos .notice { margin: 8px 0 0; padding: 6px 8px; font-size: 12px; }
 .who { display: flex; gap: 10px; align-items: center; }
@@ -108,7 +108,7 @@ a.stat:hover { border-color: var(--teal); }
 .picker small { margin-left: auto; white-space: nowrap; }
 .checklist { list-style: none; margin: 0 0 16px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .checklist a { display: flex; gap: 12px; align-items: center; background: var(--white); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px; text-decoration: none; color: inherit; }
-.checklist b { flex-shrink: 0; width: 28px; height: 28px; line-height: 28px; text-align: center; border-radius: 50%; background: var(--teal); color: var(--white); }
+.checklist b { flex-shrink: 0; width: 28px; height: 28px; line-height: 28px; text-align: center; border-radius: 50%; background: var(--brand); color: var(--white); }
 .checklist .done b { background: #22c55e; }
 .checklist small { display: block; font-size: 12px; color: var(--text-secondary); }
 .bars { list-style: none; margin: 0; padding: 0; }
