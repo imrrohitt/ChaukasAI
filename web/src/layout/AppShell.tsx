@@ -45,9 +45,9 @@ export default function AppShell() {
   return (
     <div className="shell">
       <aside className={open ? 'sidebar open' : 'sidebar'}>
-        <div className="brand">
-          Chaukas <b>AI</b>
-        </div>
+        <a {...linkTo('/')} className="brand">
+          <img src="/brand/logo-dark.webp" alt="Chaukas AI" width="180" height="53" />
+        </a>
         <nav>
           {item('/', 'Dashboard', '▦')}
           <div className="nav-group">Modules</div>
@@ -88,9 +88,12 @@ export default function AppShell() {
         </div>
       </aside>
       <div className="content">
-        <button type="button" className="menu-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-          ☰ Menu
-        </button>
+        <div className="topbar">
+          <button type="button" className="menu-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+            ☰ Menu
+          </button>
+          <img src="/brand/logo-light.webp" alt="Chaukas AI" width="136" height="40" />
+        </div>
         <main>{page(path)}</main>
       </div>
     </div>

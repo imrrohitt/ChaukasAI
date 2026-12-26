@@ -17,6 +17,7 @@ export default function LoginPage() {
       <div className="auth-body">
         <div className="auth-card">
           <div className="auth-card-header">
+            <img src="/brand/logo-dark.webp" alt="Chaukas AI" width="220" height="65" />
             <h1>Sign in to Chaukas</h1>
             <p>Enter your credentials to access your workspace</p>
           </div>

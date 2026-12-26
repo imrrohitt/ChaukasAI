@@ -28,6 +28,11 @@
   padding: 32px 32px 26px;
 }
 
+.auth-card-header img {
+  display: block;
+  margin: 0 0 18px -8px;
+}
+
 .auth-card-header h1 {
   color: var(--white);
   font-size: 20px;

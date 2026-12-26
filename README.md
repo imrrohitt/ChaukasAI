@@ -19,6 +19,7 @@ and tells you what to fix first, without ever running your code.
   <img alt="Celery" src="https://img.shields.io/badge/Celery-Redis-3B82F6?style=flat-square&logo=celery&logoColor=white">
   <img alt="React 19" src="https://img.shields.io/badge/React-19-60A5FA?style=flat-square&logo=react&logoColor=white">
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.9-2563EB?style=flat-square&logo=typescript&logoColor=white">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/License-MIT-1D4ED8?style=flat-square"></a>
 </p>
 
 <p>
@@ -374,6 +375,10 @@ Issues and pull requests are welcome. Please run `pytest` and `npm run build` (i
 9. Add the module to the [Modules](#modules) table.
 
 </details>
+
+## License
+
+Released under the [MIT License](LICENSE).
 
 ---
 
