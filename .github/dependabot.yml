@@ -5,6 +5,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # Celery 5.x, kombu and redis-py have to move together, by hand.
+      - dependency-name: kombu
+      - dependency-name: redis
     groups:
       python-minor:
         update-types: [minor, patch]
