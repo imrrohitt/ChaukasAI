@@ -6,10 +6,10 @@ Rails equivalent: config/database.rb — uses config/database.yml for connection
 from typing import Generator
 
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, Session, DeclarativeBase
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
+from config.database_yml import build_database_url, get_database_config
 from config.settings import get_settings
-from config.database_yml import get_database_config, build_database_url
 
 
 def _get_engine_url() -> str:

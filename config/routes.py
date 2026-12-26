@@ -8,11 +8,11 @@ import asyncio
 from contextlib import contextmanager
 from typing import Callable, Iterator
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request, Depends
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from config.database import get_db
 from app.helpers.response_helper import error_response
+from config.database import get_db
 
 
 def _wrap(
@@ -100,12 +100,12 @@ def namespace(app: "FastAPI", prefix: str) -> Iterator[APIRouter]:
 
 def draw_routes(app: "FastAPI") -> None:
     """Register all application routes (Rails: config/routes.rb)."""
-    from app.controllers.auth_controller import AuthController
-    from app.controllers.profile_controller import ProfileController
     from app.controllers.account_members_controller import AccountMembersController
     from app.controllers.account_organization_settings_controller import AccountOrganizationSettingsController
-    from app.controllers.reference_controller import ReferenceController
+    from app.controllers.auth_controller import AuthController
     from app.controllers.deps_controller import DepsController
+    from app.controllers.profile_controller import ProfileController
+    from app.controllers.reference_controller import ReferenceController
 
     with namespace(app, "/api/v1") as router:
         router.add_api_route("/auth/login", _wrap(AuthController, "login", lambda c: c.login()), methods=["POST"])

@@ -7,15 +7,14 @@ import sys
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config
-from sqlalchemy import pool
+from sqlalchemy import engine_from_config, pool
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from config.database import Base
-from config.settings import get_settings
-from config.database_yml import build_database_url
 import app.models  # noqa: F401  — register models on Base.metadata
+from config.database import Base
+from config.database_yml import build_database_url
+from config.settings import get_settings
 
 config = context.config
 if config.config_file_name is not None:

@@ -1,0 +1,33 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Publish GitHub release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Build the web app
+        run: |
+          cd web
+          npm ci
+          npm run build
+          tar -czf ../chaukas-web-${GITHUB_REF_NAME}.tar.gz dist
+      - name: Create the release with checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sha256sum chaukas-web-*.tar.gz > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" chaukas-web-*.tar.gz SHA256SUMS --generate-notes --verify-tag

@@ -5,9 +5,8 @@ Tests for model callbacks: before_save, after_save, after_create, before_destroy
 import pytest
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.models.base_model import BaseModel, after_create, after_destroy, after_save, before_destroy, before_save
 from config.database import Base
-from app.models.base_model import BaseModel, before_save, after_save, after_create, before_destroy, after_destroy
-
 
 # Track callback order for assertions
 _callback_log: list[str] = []

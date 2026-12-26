@@ -10,7 +10,6 @@ from app.controllers.base_controller import BaseController, before_action
 from config.routes import _wrap
 from main import app
 
-
 # Track which before_actions ran (action name -> list of filter names)
 _filter_log: dict[str, list[str]] = {}
 

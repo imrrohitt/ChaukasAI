@@ -106,7 +106,7 @@ class NiyamLogFormatter(logging.Formatter):
         else:
             level_s, proc_s = level, proc
             loc_s = loc
-            layer_s = f"[SQL]" if is_sql else (layer if layer else "")
+            layer_s = "[SQL]" if is_sql else (layer if layer else "")
 
         layer_part = f" {layer_s}" if layer_s else ""
         # Convention: filename:line_number first, then timestamp and metadata

@@ -9,8 +9,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app.helpers.response_helper import success_response, error_response
-
+from app.helpers.response_helper import error_response, success_response
 
 # Filter registry: {controller_class: {"before_action": [(fn, only, except)], ...}}
 _BEFORE_ACTIONS: dict[type, list[tuple[Callable[..., None], list[str], list[str]]]] = {}
@@ -81,14 +80,12 @@ class BaseController:
     @property
     def params(self) -> dict[str, Any]:
         """Merged path params, query params, and JSON body."""
-        from fastapi import Request as FRequest
         path = getattr(self.request, "path_params", None) or {}
         query = dict(self.request.query_params) if self.request.query_params else {}
         body = {}
         if hasattr(self.request, "state") and hasattr(self.request.state, "body"):
             body = getattr(self.request.state.body, "body", body)
         try:
-            import json
             if self.request.headers.get("content-type", "").startswith("application/json"):
                 body = getattr(self.request.state, "_json_body", {})
         except Exception:
@@ -111,7 +108,7 @@ class BaseController:
     async def _get_body_json(self) -> dict[str, Any]:
         """Parse JSON body once and cache on request.state."""
         if hasattr(self.request.state, "_json_body"):
-            return getattr(self.request.state, "_json_body")
+            return self.request.state._json_body
         try:
             body = await self.request.json()
         except Exception:

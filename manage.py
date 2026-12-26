@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
 CLI manager. Rails equivalent: bin/rails / rails runner
-Commands: runserver, generate migration|controller|model|job|service, db:migrate|rollback|status|history|seed|reset, routes, worker, scheduler, shell.
+Commands: runserver, worker, scheduler, shell, routes,
+generate migration|controller|model|job|service, db migrate|rollback|status|history|seed|reset.
 """
 
 import os
-import sys
 import subprocess
+import sys
 from datetime import datetime, timezone
 
 import click
@@ -23,7 +24,7 @@ def cli() -> None:
 
 @cli.command()
 @click.option("--port", default=8000, help="Port to run on.")
-@click.option("--host", default="0.0.0.0", help="Host to bind.")
+@click.option("--host", default="0.0.0.0", help="Host to bind.")  # nosec B104
 def runserver(host: str, port: int) -> None:
     """Start uvicorn with reload. Like rails s."""
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
@@ -296,8 +297,8 @@ def scheduler() -> None:
 @cli.command()
 def shell() -> None:
     """Python REPL with app context (db and all models from app.models)."""
-    from config.database import SessionLocal
     from app import models as app_models
+    from config.database import SessionLocal
     db = SessionLocal()
     names = [x for x in dir(app_models) if not x.startswith("_")]
     print("Available: db,", ", ".join(names))

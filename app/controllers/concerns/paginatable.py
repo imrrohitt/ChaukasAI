@@ -5,11 +5,8 @@ Rails equivalent: .page().per()
 
 from typing import Any
 
-from fastapi import Request
-from sqlalchemy.orm import Query
-
-from config.settings import get_settings
 from app.schemas import PaginationMeta
+from config.settings import get_settings
 
 
 class Paginatable:
@@ -36,7 +33,6 @@ class Paginatable:
             total = query.count()
         else:
             from sqlalchemy import func, select
-            from sqlalchemy.sql import FromClause
             if hasattr(query, "subquery"):
                 count_stmt = select(func.count()).select_from(query.subquery())
             else:

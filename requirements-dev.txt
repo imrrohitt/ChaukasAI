@@ -1,0 +1,3 @@
+# Tools used by CI. Install alongside requirements.txt.
+pytest-cov==7.*
+ruff==0.17.8

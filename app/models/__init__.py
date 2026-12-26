@@ -4,20 +4,19 @@ Import all application models here; then use "from app.models import ModelName" 
 Only SQLAlchemy models perform CRUD; schemas are for validation/serialization only.
 """
 
-from app.models.base_model import BaseModel
-from app.models.concerns.timestampable import Timestampable
-from app.models.concerns.soft_deletable import SoftDeletable
-from app.models.concerns.sluggable import Sluggable
-
-from app.models.user import User
 from app.models.account import Account
 from app.models.account_user import AccountUser
-from app.models.role import Role
 from app.models.account_user_role import AccountUserRole
-from app.models.permission import Permission
-from app.models.role_permission import RolePermission
+from app.models.base_model import BaseModel
+from app.models.concerns.sluggable import Sluggable
+from app.models.concerns.soft_deletable import SoftDeletable
+from app.models.concerns.timestampable import Timestampable
 from app.models.department import Department
 from app.models.deps import AuditLog, DepsFinding, DepsPackage, DepsRepository, DepsScan, GithubSource, GithubToken
+from app.models.permission import Permission
+from app.models.role import Role
+from app.models.role_permission import RolePermission
+from app.models.user import User
 
 __all__ = [
     "User",

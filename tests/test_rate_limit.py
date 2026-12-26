@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from app.helpers.rate_limit import RateLimitResult, clear_rate_limit, rate_limit
+from app.helpers.rate_limit import clear_rate_limit, rate_limit
 
 
 @pytest.fixture(autouse=True)

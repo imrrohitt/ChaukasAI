@@ -4,7 +4,7 @@ Rails equivalent: friendly_id / babosa
 """
 
 import re
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Mapped, mapped_column

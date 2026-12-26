@@ -1,0 +1,18 @@
+target-version = "py311"
+line-length = 140
+extend-exclude = [".venv", "web", "storage"]
+
+[lint]
+select = ["E", "F", "W", "I", "B"]
+ignore = [
+    "B008", # FastAPI declares dependencies as call defaults
+    "B905", # zip() over lists built together
+]
+
+[lint.per-file-ignores]
+# These set up sys.path or the environment before importing the app.
+"main.py" = ["E402"]
+"tests/conftest.py" = ["E402"]
+
+[lint.isort]
+known-first-party = ["app", "config", "db", "main"]

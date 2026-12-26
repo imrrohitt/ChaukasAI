@@ -19,6 +19,6 @@ def send_welcome_email(self, user_id: int) -> dict:
         logger.info("Sending welcome email to %s", user.email)  # TODO: integrate mailer
         return {"sent": True, "user_id": user_id}
     except Exception as exc:
-        raise self.retry(exc=exc)
+        raise self.retry(exc=exc) from exc
     finally:
         db.close()

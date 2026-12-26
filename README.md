@@ -13,8 +13,15 @@ and tells you what to fix first, without ever running your code.
 </p>
 
 <p>
+  <a href="https://github.com/imrrohitt/ChaukasAI/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/imrrohitt/ChaukasAI/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/imrrohitt/ChaukasAI/actions/workflows/codeql.yml"><img alt="CodeQL" src="https://github.com/imrrohitt/ChaukasAI/actions/workflows/codeql.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/imrrohitt/ChaukasAI/actions/workflows/security.yml"><img alt="Security" src="https://github.com/imrrohitt/ChaukasAI/actions/workflows/security.yml/badge.svg?branch=main"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/imrrohitt/ChaukasAI"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/imrrohitt/ChaukasAI/badge"></a>
+</p>
+
+<p>
   <img alt="Python 3.11 | 3.12" src="https://img.shields.io/badge/Python-3.11%20%7C%203.12-1D4ED8?style=flat-square&logo=python&logoColor=white">
-  <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-0.115-2563EB?style=flat-square&logo=fastapi&logoColor=white">
+  <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-0.168-2563EB?style=flat-square&logo=fastapi&logoColor=white">
   <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-SQLAlchemy%202-1E40AF?style=flat-square&logo=postgresql&logoColor=white">
   <img alt="Celery" src="https://img.shields.io/badge/Celery-Redis-3B82F6?style=flat-square&logo=celery&logoColor=white">
   <img alt="React 19" src="https://img.shields.io/badge/React-19-60A5FA?style=flat-square&logo=react&logoColor=white">
@@ -357,9 +364,22 @@ Every role can view. `member` and `basic` can also sync and scan. `deps:manage` 
 - [ ] Automated fix pull requests
 - [ ] More security, AI agent and LLM modules
 
+## Quality and security
+
+| Workflow | What it does |
+| --- | --- |
+| [CI](.github/workflows/ci.yml) | Ruff lint, tests on Python 3.11 and 3.12, PostgreSQL migration and API smoke test, web build on Node 20 and 22 |
+| [CodeQL](.github/workflows/codeql.yml) | Static analysis of Python, TypeScript and workflow code |
+| [Security](.github/workflows/security.yml) | pip-audit, npm audit, Bandit and Gitleaks, also every night |
+| [Dependency review](.github/workflows/dependency-review.yml) | Blocks pull requests that add vulnerable packages |
+| [Scorecard](.github/workflows/scorecard.yml) | OpenSSF supply-chain checks |
+| [Release](.github/workflows/release.yml) | Publishes a GitHub release for each `v*.*.*` tag |
+
+Dependabot proposes dependency updates weekly. See the [security policy](SECURITY.md) to report a vulnerability.
+
 ## Contributing
 
-Issues and pull requests are welcome. Please run `pytest` and `npm run build` (inside `web/`) before opening one.
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the checks to run first.
 
 <details>
 <summary><b>Adding a new module</b></summary>

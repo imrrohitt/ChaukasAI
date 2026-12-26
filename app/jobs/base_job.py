@@ -5,8 +5,6 @@ Rails equivalent: ApplicationJob / Sidekiq::Worker
 
 from typing import Any
 
-from config.celery import celery_app
-
 
 class BaseJob:
     """Base for all async jobs. Override perform() and optionally queue, retry_limit, retry_delay, on_failure."""

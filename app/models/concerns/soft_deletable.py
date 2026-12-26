@@ -4,12 +4,15 @@ Rails equivalent: paranoia / discard gem
 """
 
 from datetime import datetime
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
-from sqlalchemy import DateTime, func, select
+from sqlalchemy import DateTime, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from config.database import Base
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
 
 T = TypeVar("T", bound=Base)
 
@@ -51,7 +54,6 @@ class SoftDeletable:
     @classmethod
     def not_deleted(cls, db: "Session") -> "list[T]":
         """Scope: exclude soft-deleted records."""
-        from sqlalchemy.orm import Session
         stmt = select(cls).where(cls.deleted_at.is_(None))
         return list(db.execute(stmt).scalars().all())
 

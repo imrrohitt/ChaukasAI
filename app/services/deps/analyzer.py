@@ -273,7 +273,7 @@ def analyze(
             "package_count": len(packages),
             "deductions": deductions,
             "severity": {s: sum(1 for f in findings if f["severity"] == s) for s in adv.SEVERITY_ORDER},
-            "layers": {l: sum(1 for f in findings if f["layer"] == l) for l in _LAYER_BASE},
+            "layers": {name: sum(1 for f in findings if f["layer"] == name) for name in _LAYER_BASE},
             "notes": notes,
             "sources": sources,
         },

@@ -64,7 +64,7 @@ def _sync(db: Session, source: GithubSource, token, github: github_client.Github
         owner = github.get_account(source.target)
         source.account_type, source.avatar_url = owner.get("type", "User"), owner.get("avatar_url")
         pages = github.iter_repositories(source.target, source.account_type, token.github_login if token else None)
-        for repos, truncated in pages:
+        for repos, _truncated in pages:
             for data in repos:
                 seen.add(save_repository(db, source, data))
             source.repo_count = len(seen)

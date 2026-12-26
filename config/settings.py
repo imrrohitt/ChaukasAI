@@ -10,7 +10,6 @@ from typing import Literal
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-
 _ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
 

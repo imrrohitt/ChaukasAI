@@ -502,7 +502,7 @@ class DepsService:
         found: list[dict] = []
         truncated = False
         with github_client.build_http_client() as http:
-            for repos, truncated in github_client.GithubClient(http, secret).iter_accessible():
+            for repos, _truncated in github_client.GithubClient(http, secret).iter_accessible():
                 found.extend(repos)
         connected = {r.full_name.lower(): r for r in self._connected_repos()}
         sources = {s.id: s for s in self._rows(GithubSource)}
