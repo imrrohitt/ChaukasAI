@@ -82,6 +82,18 @@ def _redis_client():
     return redis.from_url(_redis_url(), decode_responses=False)
 
 
+def client_ip(request: Any) -> str:
+    """The caller's address. Forwarded headers count only behind a proxy we run (they are easy to fake)."""
+    if get_settings().TRUST_PROXY_HEADERS:
+        forwarded = (request.headers.get("X-Forwarded-For") or "").strip()
+        if forwarded:
+            return forwarded.split(",")[-1].strip()
+        real_ip = (request.headers.get("X-Real-IP") or "").strip()
+        if real_ip:
+            return real_ip
+    return request.client.host if request.client and request.client.host else "unknown"
+
+
 def rate_limit(
     subject: str,
     limit: int,

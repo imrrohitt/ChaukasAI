@@ -74,7 +74,8 @@ export default function Repositories({ repositories, sources, sourceId, onSource
               return (
                 <tr key={repo.id}>
                   <td>
-                    <a href={repo.html_url} target="_blank" rel="noreferrer"><strong>{repo.full_name}</strong></a>
+                    <a {...linkTo(`/deps/repos/${repo.id}`)}><strong>{repo.full_name}</strong></a>
+                    <a className="external" href={repo.html_url} target="_blank" rel="noreferrer" aria-label={`Open ${repo.full_name} on GitHub`}>↗</a>
                     {repo.private && <span className="tag private">private</span>}
                     {repo.fork && <span className="tag">fork</span>}
                     {repo.archived && <span className="tag">archived</span>}
@@ -99,6 +100,7 @@ export default function Repositories({ repositories, sources, sourceId, onSource
                   <td>
                     <div className="actions end">
                       {last && <a className="btn-ghost" {...linkTo(`/deps/scans/${last.id}`)}>Report</a>}
+                      {repo.scan_count > 0 && <a className="btn-ghost" {...linkTo(`/deps/repos/${repo.id}`)}>History ({repo.scan_count})</a>}
                       {canScan && (
                         <button type="button" className="btn-primary small" disabled={busy !== null || isScanning(last)} onClick={() => scan(repo)}>
                           {last ? 'Scan again' : 'Scan'}

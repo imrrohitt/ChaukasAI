@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { errorMessage } from '../../api/client'
-import { depsApi, type Finding, type Layer, type Scan } from '../../api/deps'
+import { depsApi, type Finding, type Layer, type Report } from '../../api/deps'
 import { useAuth } from '../../auth/AuthContext'
 import { linkTo, navigate } from '../../router'
 import { scoreTone } from './shared'
+import './deps.css'
 
 const LAYERS: [Layer, string][] = [
   ['malware', 'Malware'],
@@ -43,7 +44,7 @@ function Meta({ f }: { f: Finding }) {
 }
 
 export default function ReportPage({ scanId }: { scanId: number }) {
-  const [report, setReport] = useState<(Scan & { findings: Finding[] }) | null>(null)
+  const [report, setReport] = useState<Report | null>(null)
   const [error, setError] = useState('')
   const [layer, setLayer] = useState<Layer | null>(null)
 
@@ -84,11 +85,12 @@ export default function ReportPage({ scanId }: { scanId: number }) {
     }
   }, [scanId])
 
-  const back = <a className="btn-ghost" {...linkTo('/deps')}>← Repositories</a>
-  if (error) return <>{back}<div className="auth-error" role="alert">{error}</div></>
+  const home = <a className="btn-ghost" {...linkTo('/deps')}>← Repositories</a>
+  if (error) return <>{home}<div className="auth-error" role="alert">{error}</div></>
   if (!report) return <p className="muted">Loading…</p>
 
-  const { summary, findings, score } = report
+  const { summary, findings, score, fixed, previous } = report
+  const added = findings.filter((f) => f.is_new).length
   const done = report.status === 'completed'
   const shown = layer ? findings.filter((f) => f.layer === layer) : findings
 
@@ -98,12 +100,14 @@ export default function ReportPage({ scanId }: { scanId: number }) {
         <div>
           <h1>{report.repository}</h1>
           <p>
+            {report.run_number && `Run #${report.run_number} · `}
             {new Date(report.created_at).toLocaleString()}
             {report.commit_sha && ` · commit ${report.commit_sha.slice(0, 7)}`}
           </p>
         </div>
         <div className="actions">
-          {back}
+          {home}
+          <a className="btn-ghost" {...linkTo(`/deps/repos/${report.repository_id}`)}>Scan history</a>
           {canScan && (done || report.status === 'failed') && (
             <button type="button" className="btn-primary small" disabled={starting} onClick={() => rescan(report.repository_id)}>
               {starting ? 'Starting…' : 'Scan again'}
@@ -142,6 +146,30 @@ export default function ReportPage({ scanId }: { scanId: number }) {
             </div>
           </section>
 
+          {previous && (
+            <section className="panel">
+              <h2>
+                Since run #{previous.number}: score {previous.score} → {score}
+              </h2>
+              <p className="muted">
+                <b>{added}</b> new · <b>{fixed.length}</b> fixed ·{' '}
+                <a {...linkTo(`/deps/scans/${previous.id}`)}>open run #{previous.number}</a>
+              </p>
+              {fixed.length > 0 && (
+                <details>
+                  <summary>Show what was fixed</summary>
+                  <ul>
+                    {fixed.map((f) => (
+                      <li key={`${f.title}:${f.vuln_id}`}>
+                        {f.title} {f.vuln_id && `(${f.vuln_id})`}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </section>
+          )}
+
           <div className="stats layers">
             {LAYERS.map(([key, label]) => (
               <button
@@ -172,6 +200,7 @@ export default function ReportPage({ scanId }: { scanId: number }) {
                     <div className="finding-head">
                       <span className={`pill sev-${f.severity}`}>{f.severity}</span>
                       <strong>{many ? `${f.package} ${f.version} has ${group.length} known vulnerabilities` : f.title}</strong>
+                      {group.some((g) => g.is_new) && <span className="pill info">New</span>}
                     </div>
                     {!many && <p>{f.explanation}</p>}
                     <p className="fix"><b>Fix:</b> {fix}</p>

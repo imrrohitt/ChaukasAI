@@ -7,6 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -55,6 +56,7 @@ class Settings(BaseSettings):
     RATE_LIMIT_WINDOW_SECONDS: int = 60
     RATE_LIMIT_REDIS_URL: str = ""  # empty -> REDIS_URL
     RATE_LIMIT_FAIL_OPEN: bool = True  # Redis down: allow traffic (True) or 429 (False)
+    TRUST_PROXY_HEADERS: bool = False  # True only behind your own reverse proxy that sets X-Forwarded-For
 
     # Celery
     CELERY_BROKER_URL: str = "redis://localhost:6379/2"
@@ -68,6 +70,18 @@ class Settings(BaseSettings):
     # Pagination
     DEFAULT_PAGE_SIZE: int = 20
     MAX_PAGE_SIZE: int = 100
+
+    @model_validator(mode="after")
+    def _no_placeholder_secrets_in_production(self) -> "Settings":
+        if self.APP_ENV != "production":
+            return self
+        weak = [
+            name for name in ("SECRET_KEY", "JWT_SECRET_KEY", "TOKEN_ENCRYPTION_KEY")
+            if len(getattr(self, name)) < 32 or "change-me" in getattr(self, name)
+        ]
+        if weak:
+            raise ValueError(f"Set a random value of at least 32 characters for: {', '.join(weak)}")
+        return self
 
 
 @lru_cache

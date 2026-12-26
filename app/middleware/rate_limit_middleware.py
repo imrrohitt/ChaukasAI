@@ -15,7 +15,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app.helpers.logger import get_logger
-from app.helpers.rate_limit import rate_limit, rate_limit_headers
+from app.helpers.rate_limit import client_ip, rate_limit, rate_limit_headers
 from config.settings import get_settings
 
 logger = get_logger(__name__)
@@ -45,24 +45,13 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return True
         return any(path.startswith(p) for p in self.EXEMPT_PREFIXES)
 
-    def _client_ip(self, request: Request) -> str:
-        forwarded = (request.headers.get("X-Forwarded-For") or "").strip()
-        if forwarded:
-            return forwarded.split(",")[0].strip()
-        real_ip = (request.headers.get("X-Real-IP") or "").strip()
-        if real_ip:
-            return real_ip
-        if request.client and request.client.host:
-            return request.client.host
-        return "unknown"
-
     def _subject(self, request: Request) -> str:
         user = getattr(request.state, "current_user", None)
         if isinstance(user, dict):
             sub = user.get("sub")
             if sub is not None and str(sub).strip():
                 return f"user:{sub}"
-        return f"ip:{self._client_ip(request)}"
+        return f"ip:{client_ip(request)}"
 
     def _should_limit(self, path: str) -> bool:
         if self._is_exempt(path):

@@ -66,9 +66,11 @@ export default function LoginPage() {
               </button>
             </form>
 
-            <div className="auth-hint">
-              Demo account: <code>admin@example.com</code> / <code>password123</code>
-            </div>
+            {import.meta.env.DEV && (
+              <div className="auth-hint">
+                Demo account: <code>admin@example.com</code> / <code>password123</code>
+              </div>
+            )}
           </div>
         </div>
       </div>

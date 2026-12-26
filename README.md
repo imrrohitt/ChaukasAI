@@ -159,7 +159,7 @@ Only packages written in those requirement files are checked, not their transiti
 
 | Method | Path (under `/api/v1/deps`) | Permission |
 | --- | --- | --- |
-| GET | `/overview`, `/status`, `/tokens`, `/sources`, `/repositories`, `/settings`, `/scans`, `/scans/{id}` | `deps:view` |
+| GET | `/overview`, `/status`, `/tokens`, `/sources`, `/repositories`, `/repositories/{id}`, `/settings`, `/scans`, `/scans/{id}` | `deps:view` |
 | POST | `/scans`, `/sources/{id}/sync`, `/sources/{id}/scan` | `deps:scan` |
 | POST | `/tokens`, `/sources` | `deps:manage` |
 | DELETE | `/tokens/{id}`, `/sources/{id}` | `deps:manage` |
@@ -167,11 +167,15 @@ Only packages written in those requirement files are checked, not their transiti
 
 Every role can view. `member` and `basic` can also sync and scan. Tokens, sources and the cooldown need `deps:manage` (`admin`, `superadmin`, `site_admin`, `job_admin`).
 
+**Scan history.** Every run is kept: score, findings, commit, who started it and how long it took. A repository's page (`/deps/repos/{id}`, API `GET /repositories/{id}`, permission `deps:view`) lists the runs with what each one added and fixed compared with the previous scored run, and charts the score. Disconnecting a source keeps the history, and a repository renamed on GitHub keeps it too.
+
 Run the background worker with `python manage.py worker`. Without one, jobs run inside the web process (meant for local development) and the page shows "Background worker off". Not built yet: fix pull requests, "Login with GitHub", CI check, alerts.
 
 After pulling this module run `python manage.py db migrate` and `python manage.py db seed`.
 
 ## Configuration
+
+With `APP_ENV=production` the app refuses to start unless `SECRET_KEY`, `JWT_SECRET_KEY` and `TOKEN_ENCRYPTION_KEY` are random values of at least 32 characters. Sign-in allows 10 attempts per email and address in 15 minutes.
 
 Settings load from `.env`. `.env` is not committed. `DATABASE_URL` overrides `config/database.yml`.
 
@@ -194,6 +198,7 @@ Settings load from `.env`. `.env` is not committed. `DATABASE_URL` overrides `co
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | `100` | Window size per user or IP |
 | `GITHUB_TOKEN` | empty | Optional public-read token for Chaukas Deps |
 | `TOKEN_ENCRYPTION_KEY` | empty | Encrypts stored company GitHub tokens; required in production |
+| `TRUST_PROXY_HEADERS` | `false` | Read the client address from `X-Forwarded-For`; only behind your own proxy |
 
 ## Commands
 

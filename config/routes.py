@@ -140,6 +140,7 @@ def draw_routes(app: "FastAPI") -> None:
             ("POST", "/deps/sources/{id:int}/scan", "scan_source"),
             ("DELETE", "/deps/sources/{id:int}", "delete_source"),
             ("GET", "/deps/repositories", "repositories"),
+            ("GET", "/deps/repositories/{id:int}", "repository_history"),
             ("GET", "/deps/settings", "settings"),
             ("PATCH", "/deps/settings", "update_settings"),
             ("GET", "/deps/scans", "scans"),

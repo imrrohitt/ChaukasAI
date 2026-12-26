@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 import { login as apiLogin, getProfile, type UserData } from '../api/auth'
-import { ACCESS_KEY, REFRESH_KEY, SESSION_EXPIRED, clearTokens } from '../api/client'
+import { ApiError, ACCESS_KEY, REFRESH_KEY, SESSION_EXPIRED, clearTokens } from '../api/client'
 
 export type AuthContextValue = {
   user: UserData | null
@@ -61,8 +61,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!localStorage.getItem(ACCESS_KEY)) return
     getProfile()
       .then(setUser)
-      .catch(() => {
-        clearTokens()
+      .catch((e: unknown) => {
+        // A server restart or network blip must not sign the user out.
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) clearTokens()
+        else setError('Could not reach the server. Reload the page to try again.')
         setUser(null)
       })
       .finally(() => setLoading(false))

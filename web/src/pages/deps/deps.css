@@ -68,7 +68,27 @@
 .fetching { text-align: center; }
 .fetching .big { display: block; font-size: 48px; line-height: 1.1; color: var(--teal-hover); }
 
+.external { margin-left: 6px; text-decoration: none; }
+.up { color: #166534; }
+.repos small.up { color: #166534; }
+.page-head h1 .tag { vertical-align: middle; }
+.severity-row { display: flex; gap: 4px; flex-wrap: wrap; }
+.trend { position: relative; }
+.trend svg { display: block; width: 100%; height: auto; }
+.trend .grid { stroke: var(--border); stroke-width: 1; }
+.trend .cross { stroke: var(--gray-300); stroke-width: 1; }
+.trend polyline { fill: none; stroke: #2a78d6; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.trend circle { fill: #2a78d6; stroke: var(--white); stroke-width: 2; }
+.trend rect { fill: transparent; cursor: pointer; }
+.trend text { font-size: 11px; fill: var(--text-secondary); }
+.trend text.end { font-weight: 700; fill: var(--text-primary); }
+.tip { position: absolute; top: 0; transform: translateX(-50%); background: var(--navy); color: var(--white); border-radius: var(--radius-sm); padding: 6px 10px; font-size: 12px; white-space: nowrap; pointer-events: none; }
+.tip b { display: block; font-size: 14px; }
+
 @media (max-width: 760px) {
+  .trend text { font-size: 22px; }
+  .trend polyline { stroke-width: 4; }
+  .trend circle { r: 7px; }
   .cards { grid-template-columns: 1fr; }
   .repos thead { display: none; }
   .repos, .repos tbody, .repos tr, .repos td { display: block; width: 100%; }
@@ -77,3 +97,5 @@
   .repos td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--text-muted); }
   .actions.end { justify-content: flex-start; }
 }
+
+.repos code { white-space: nowrap; }

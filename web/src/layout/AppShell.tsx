@@ -6,10 +6,13 @@ import DashboardPage from '../pages/DashboardPage'
 import ProfilePage from '../pages/ProfilePage'
 import DepsPage from '../pages/deps/DepsPage'
 import ReportPage from '../pages/deps/ReportPage'
+import RepoPage from '../pages/deps/RepoPage'
 
 function page(path: string) {
   const report = path.match(/^\/deps\/scans\/(\d+)$/)
   if (report) return <ReportPage key={report[1]} scanId={Number(report[1])} />
+  const repo = path.match(/^\/deps\/repos\/(\d+)$/)
+  if (repo) return <RepoPage key={repo[1]} repositoryId={Number(repo[1])} />
   if (path === '/deps') return <DepsPage />
   if (path === '/profile') return <ProfilePage />
   if (path === '/') return <DashboardPage />

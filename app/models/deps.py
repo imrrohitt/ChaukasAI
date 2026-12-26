@@ -78,6 +78,8 @@ class DepsRepository(BaseModel):
         PkType, ForeignKey("github_sources.id", ondelete="SET NULL"), nullable=True, index=True
     )
     full_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    # GitHub's permanent id: a renamed repository keeps its scan history.
+    github_id: Mapped[Optional[int]] = mapped_column(PkType, nullable=True)
     default_branch: Mapped[str] = mapped_column(String(255), nullable=False)
     html_url: Mapped[str] = mapped_column(String(512), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)

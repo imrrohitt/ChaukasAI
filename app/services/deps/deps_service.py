@@ -13,6 +13,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.models.account import Account
 from app.models.deps import AuditLog, DepsFinding, DepsRepository, DepsScan, GithubSource, GithubToken
+from app.models.user import User
 from app.services.deps import dispatcher, github_client, token_vault
 
 DEFAULT_COOLDOWN_DAYS = 7
@@ -21,6 +22,7 @@ RUN_TIMEOUT = timedelta(minutes=15)
 MAX_TOKENS = 20
 MAX_SOURCES = 50
 MAX_SCAN_ALL = 50
+MAX_HISTORY = 200
 ACTIVE_SCAN = ("queued", "running")
 ACTIVE_SYNC = ("queued", "syncing")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_]{20,255}$")
@@ -283,11 +285,20 @@ class DepsService:
         )
         return list(self.db.execute(stmt.order_by(DepsRepository.pushed_at.desc(), DepsRepository.id)).scalars())
 
+    def _scan_counts(self) -> dict[int, int]:
+        stmt = (
+            select(DepsScan.repository_id, func.count())
+            .where(DepsScan.account_id == self.account_id)
+            .group_by(DepsScan.repository_id)
+        )
+        return dict(self.db.execute(stmt).all())
+
     def repositories(self) -> list[dict]:
         self._expire_stale()
         tokens = {t.id: t for t in self._rows(GithubToken)}
         sources = {s.id: s for s in self._rows(GithubSource)}
         latest = self._latest_scans()
+        counts = self._scan_counts()
         items = []
         for repo in self._connected_repos():
             source = sources.get(repo.source_id)
@@ -310,6 +321,7 @@ class DepsService:
                     "source": source.target,
                     "token_name": token.name if token else None,
                     "latest_scan": latest.get(repo.id),
+                    "scan_count": counts.get(repo.id, 0),
                 }
             )
         return items
@@ -415,6 +427,82 @@ class DepsService:
         rows = self.db.execute(self._scan_rows().order_by(DepsScan.id.desc()).limit(limit)).all()
         return [self._scan_dict(scan, repo) for scan, repo in rows]
 
+    # -- History -------------------------------------------------------------
+    def _history(self, repository_id: int) -> tuple[list[dict], dict[int, dict]]:
+        """Every run of one repository, oldest first, each compared with the last run that produced a score.
+
+        Returns the runs and, per scored scan id, its findings keyed by what makes them "the same issue".
+        """
+        stmt = select(DepsScan).where(DepsScan.account_id == self.account_id, DepsScan.repository_id == repository_id)
+        scans = list(self.db.execute(stmt.order_by(DepsScan.id)).scalars())
+        total = len(scans)
+        first_number = max(0, total - MAX_HISTORY) + 1
+        scans = scans[-MAX_HISTORY:]
+
+        scored = [s.id for s in scans if s.status == "completed" and s.score is not None]
+        issues: dict[int, dict] = {scan_id: {} for scan_id in scored}
+        columns = (
+            DepsFinding.scan_id, DepsFinding.layer, DepsFinding.package, DepsFinding.version,
+            DepsFinding.vuln_id, DepsFinding.file_path, DepsFinding.severity, DepsFinding.title,
+        )
+        if scored:
+            query = select(*columns).where(DepsFinding.account_id == self.account_id, DepsFinding.scan_id.in_(scored))
+            for row in self.db.execute(query):
+                issues[row.scan_id][(row.layer, row.package, row.vuln_id, row.file_path)] = row
+
+        user_ids = {s.triggered_by_user_id for s in scans if s.triggered_by_user_id}
+        names = dict(self.db.execute(select(User.id, User.name).where(User.id.in_(user_ids))).all()) if user_ids else {}
+
+        runs: list[dict] = []
+        previous: dict | None = None
+        repo = self.db.get(DepsRepository, repository_id)
+        for number, scan in enumerate(scans, start=first_number):
+            run = self._scan_dict(scan, repo)
+            run.update(
+                number=number,
+                triggered_by=names.get(scan.triggered_by_user_id),
+                duration_seconds=round((_aware(scan.finished_at) - _aware(scan.started_at)).total_seconds(), 1)
+                if scan.finished_at and scan.started_at else None,
+                previous=None,
+                score_change=None,
+                new_count=None,
+                fixed_count=None,
+            )
+            if scan.id in issues:
+                if previous:
+                    before, now = issues[previous["id"]], issues[scan.id]
+                    run.update(
+                        previous={k: previous[k] for k in ("id", "number", "score")},
+                        score_change=scan.score - previous["score"],
+                        new_count=len(now.keys() - before.keys()),
+                        fixed_count=len(before.keys() - now.keys()),
+                    )
+                previous = run
+            runs.append(run)
+        return runs, issues
+
+    def repository_history(self, repository_id: int) -> dict:
+        self._expire_stale()
+        repo = self._own(DepsRepository, repository_id, "Repository not found")
+        source = self.db.get(GithubSource, repo.source_id) if repo.source_id else None
+        token = self.db.get(GithubToken, source.token_id) if source and source.token_id else None
+        runs, _ = self._history(repo.id)
+        return {
+            "repository": {
+                "id": repo.id,
+                "full_name": repo.full_name,
+                "html_url": repo.html_url,
+                "description": repo.description,
+                "language": repo.language,
+                "private": repo.is_private,
+                "connected": source is not None,
+                "source": source.target if source else None,
+                "token_name": token.name if token else None,
+            },
+            "total_runs": self._scan_counts().get(repo.id, 0),
+            "runs": runs[::-1],  # newest first
+        }
+
     def scan_report(self, scan_id: int) -> dict:
         self._expire_stale()
         row = self.db.execute(self._scan_rows().where(DepsScan.id == scan_id)).first()
@@ -425,12 +513,31 @@ class DepsService:
             .where(DepsFinding.scan_id == scan_id, DepsFinding.account_id == self.account_id)
             .order_by(DepsFinding.priority.desc(), DepsFinding.id)
         )
+        scan, repo = row
+        runs, issues = self._history(repo.id)
+        run = next((r for r in runs if r["id"] == scan.id), None)
+        previous = run and run["previous"]
+        before = issues[previous["id"]] if previous else None
+
         findings = []
         for finding in self.db.execute(stmt).scalars():
             data = finding.to_dict()
             data.pop("account_id")
+            key = (finding.layer, finding.package, finding.vuln_id, finding.file_path)
+            data["is_new"] = before is not None and key not in before
             findings.append(data)
-        return {**self._scan_dict(*row), "findings": findings}
+        fixed = [
+            {"package": f.package, "version": f.version, "vuln_id": f.vuln_id, "severity": f.severity, "title": f.title}
+            for key, f in (before or {}).items() if key not in issues[scan.id]
+        ]
+        fixed.sort(key=lambda f: (f["package"] or "", f["vuln_id"] or ""))
+        return {
+            **self._scan_dict(scan, repo),
+            "findings": findings,
+            "fixed": fixed,
+            "previous": previous,
+            "run_number": run["number"] if run else None,
+        }
 
     def status(self) -> dict:
         """Is the background worker listening? (Without one, jobs run inside the web process.)"""

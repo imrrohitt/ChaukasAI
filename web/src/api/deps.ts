@@ -39,6 +39,7 @@ export interface Finding {
   vuln_id: string | null
   epss: number | null
   kev: boolean
+  is_new: boolean
 }
 
 export interface Token {
@@ -91,6 +92,48 @@ export interface Repository {
   source: string
   token_name: string | null
   latest_scan: Scan | null
+  scan_count: number
+}
+
+export interface Run extends Scan {
+  number: number
+  triggered_by: string | null
+  duration_seconds: number | null
+  previous: { id: number; number: number; score: number } | null
+  score_change: number | null
+  new_count: number | null
+  fixed_count: number | null
+}
+
+export interface History {
+  repository: {
+    id: number
+    full_name: string
+    html_url: string
+    description: string | null
+    language: string | null
+    private: boolean
+    connected: boolean
+    source: string | null
+    token_name: string | null
+  }
+  total_runs: number
+  runs: Run[]
+}
+
+export interface FixedIssue {
+  package: string | null
+  version: string | null
+  vuln_id: string | null
+  severity: Severity
+  title: string
+}
+
+export type Report = Scan & {
+  findings: Finding[]
+  fixed: FixedIssue[]
+  previous: Run['previous']
+  run_number: number | null
 }
 
 export interface Overview {
@@ -120,5 +163,6 @@ export const depsApi = {
   updateSettings: (cooldown_days: number) =>
     api<{ cooldown_days: number }>('/deps/settings', 'PATCH', { cooldown_days }),
   startScan: (repository_id: number) => api<Scan>('/deps/scans', 'POST', { repository_id }),
-  report: (id: number) => api<Scan & { findings: Finding[] }>(`/deps/scans/${id}`),
+  report: (id: number) => api<Report>(`/deps/scans/${id}`),
+  history: (repository_id: number) => api<History>(`/deps/repositories/${repository_id}`),
 }

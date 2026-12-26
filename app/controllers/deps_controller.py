@@ -106,6 +106,10 @@ class DepsController(BaseController, Authenticatable):
     async def repositories(self):
         return await self._run("view", lambda s: s.repositories())
 
+    async def repository_history(self):
+        repository_id = self.request.path_params["id"]
+        return await self._run("view", lambda s: s.repository_history(repository_id))
+
     async def settings(self):
         return await self._run("view", lambda s: s.settings())
 

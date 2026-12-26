@@ -94,7 +94,8 @@ def _handler(state):
             repo = {"full_name": "octo/app", "owner": {"login": "octo"}, "default_branch": "main",
                     "html_url": "https://github.com/octo/app", "private": state.get("private", False)}
             if path == "/users/octo/repos":
-                return httpx.Response(200, json=[repo])
+                listed = {**repo, "id": state.get("repo_id"), "full_name": state.get("renamed", repo["full_name"])}
+                return httpx.Response(200, json=[listed])
             if path == "/repos/octo/app":
                 return httpx.Response(200, json=repo)
             if path == "/repos/octo/app/commits/main":
@@ -408,3 +409,52 @@ def test_account_and_repository_input_rejects_other_hosts():
     for bad in ("https://github.com/octo/repo", "https://evil.com/octo"):
         with pytest.raises(github_client.GithubError):
             github_client.parse_account(bad)
+
+
+def test_history_keeps_every_run_and_compares_them(client, db, world):
+    _tenant(db, "acme", "a@example.com")
+    _tenant(db, "globex", "g@example.com")
+    headers, outsider = _auth(client, "a@example.com"), _auth(client, "g@example.com")
+    source = _connect(client, headers)
+    world["files"] = {"requirements.txt": "django==3.0.0\n"}
+    first = _scan(client, headers)
+    assert first["run_number"] == 1 and first["previous"] is None and not any(f["is_new"] for f in first["findings"])
+    world["files"] = {"requirements.txt": "django==3.0.14\nfresh==2.0\n"}
+    second = _scan(client, headers)
+    assert second["run_number"] == 2 and second["previous"]["id"] == first["id"]
+    assert any(f["vuln_id"] == "CVE-2021-1" for f in second["fixed"])
+    assert any(f["is_new"] and f["layer"] == "cooldown" for f in second["findings"])
+    world["osv_down"] = True
+    _scan(client, headers)  # a failed run is recorded but never used for comparison
+    world["osv_down"] = False
+    fourth = _scan(client, headers)
+    assert fourth["previous"]["id"] == second["id"] and not fourth["fixed"]
+
+    repo_id = _repos(client, headers)[0]["id"]
+    assert _repos(client, headers)[0]["scan_count"] == 4
+    history = _data(client.get(f"/api/v1/deps/repositories/{repo_id}", headers=headers))
+    assert history["total_runs"] == 4 and [r["number"] for r in history["runs"]] == [4, 3, 2, 1]
+    newest, failed, middle, oldest = history["runs"]
+    assert failed["status"] == "failed" and failed["score_change"] is None
+    assert middle["score_change"] == middle["score"] - oldest["score"] > 0 and middle["fixed_count"] >= 1
+    assert newest["new_count"] == 0 and newest["triggered_by"] == "a@example.com"
+    assert client.get(f"/api/v1/deps/repositories/{repo_id}", headers=outsider).status_code == 404
+
+    # Disconnecting keeps the whole history.
+    _data(client.delete(f"/api/v1/deps/sources/{source['id']}", headers=headers))
+    kept = _data(client.get(f"/api/v1/deps/repositories/{repo_id}", headers=headers))
+    assert kept["total_runs"] == 4 and not kept["repository"]["connected"]
+
+
+def test_renamed_repository_keeps_its_history(client, db, world):
+    _tenant(db, "acme", "a@example.com")
+    headers = _auth(client, "a@example.com")
+    world["repo_id"] = 77
+    source = _connect(client, headers)
+    _scan(client, headers)
+    repo_id = _repos(client, headers)[0]["id"]
+    world["renamed"] = "octo/app-v2"
+    _data(client.post(f"/api/v1/deps/sources/{source['id']}/sync", headers=headers), 202)
+    repos = _repos(client, headers)
+    assert [(r["id"], r["full_name"], r["scan_count"]) for r in repos] == [(repo_id, "octo/app-v2", 1)]
+

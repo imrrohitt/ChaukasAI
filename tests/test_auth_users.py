@@ -2,6 +2,8 @@
 
 from datetime import datetime, timezone
 
+import pytest
+
 from app.models.account import Account
 from app.models.account_user import AccountUser
 from app.models.account_user_role import AccountUserRole
@@ -91,3 +93,40 @@ def test_members_and_organization_settings(client, db):
     countries = client.get("/api/v1/reference/countries", headers=headers)
     assert countries.status_code == 200
     assert any(c["code"] == "IN" for c in countries.json()["data"]["countries"])
+
+
+def test_login_validation_does_not_echo_the_password(client, db):
+    r = client.post("/api/v1/auth/login", json={"email": "not-an-email", "password": "hunter2-secret"})
+    assert r.status_code == 422 and "hunter2-secret" not in r.text
+
+
+def test_production_refuses_placeholder_secrets():
+    from pydantic import ValidationError
+
+    from config.settings import Settings
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, APP_ENV="production")
+    strong = "k" * 40
+    Settings(_env_file=None, APP_ENV="production", SECRET_KEY=strong, JWT_SECRET_KEY=strong, TOKEN_ENCRYPTION_KEY=strong)
+
+
+def test_login_attempts_are_throttled(client, db, monkeypatch):
+    from app.controllers import auth_controller
+    from app.helpers.rate_limit import RateLimitResult
+    from config.settings import get_settings
+
+    seen = []
+
+    def two_allowed(subject, limit, *, window_seconds=None):
+        seen.append(subject)
+        allowed = len(seen) <= 2
+        return RateLimitResult(allowed=allowed, limit=limit, remaining=0, reset_at=0, retry_after=0 if allowed else 600)
+
+    monkeypatch.setattr(get_settings(), "RATE_LIMIT_ENABLED", True)
+    monkeypatch.setattr(auth_controller, "rate_limit", two_allowed)
+    monkeypatch.setattr("app.middleware.rate_limit_middleware.rate_limit", lambda *a, **k: RateLimitResult(True, 1, 1, 0, 0))
+    body = {"email": "Nobody@example.com", "password": "wrong-password"}
+    codes = [client.post("/api/v1/auth/login", json=body).status_code for _ in range(3)]
+    assert codes == [401, 401, 429]
+    assert seen[0].startswith("login:nobody@example.com:")

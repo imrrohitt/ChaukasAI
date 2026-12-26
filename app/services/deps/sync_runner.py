@@ -57,6 +57,7 @@ def _sync(db: Session, source: GithubSource, token, github: github_client.Github
     truncated = False
     if source.kind == "repository":
         data = github.get_repository(source.target)
+        source.target = data["full_name"]  # follows a rename
         seen.add(_save(db, source, data))
         source.avatar_url = (data.get("owner") or {}).get("avatar_url")
     else:
@@ -84,7 +85,10 @@ def _sync(db: Session, source: GithubSource, token, github: github_client.Github
 def _save(db: Session, source: GithubSource, data: dict) -> int:
     """Insert or refresh one repository and link it to this source."""
     for attempt in (1, 2):
-        repo = DepsRepository.find_by(db, account_id=source.account_id, full_name=data["full_name"])
+        by_id = (
+            DepsRepository.find_by(db, account_id=source.account_id, github_id=data["id"]) if data.get("id") else None
+        )
+        repo = by_id or DepsRepository.find_by(db, account_id=source.account_id, full_name=data["full_name"])
         if not repo:
             repo = DepsRepository(
                 account_id=source.account_id, full_name=data["full_name"], created_at=datetime.now(timezone.utc)
@@ -93,6 +97,8 @@ def _save(db: Session, source: GithubSource, data: dict) -> int:
         # A repository seen by two sources stays with the one that has a token.
         if current is None or current.id == source.id or (current.token_id is None and source.token_id):
             repo.source_id = source.id
+        repo.full_name = data["full_name"]
+        repo.github_id = data.get("id") or repo.github_id
         repo.default_branch = data["default_branch"]
         repo.html_url = data["html_url"]
         repo.description = (data.get("description") or "")[:500] or None
