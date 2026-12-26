@@ -123,6 +123,8 @@ class DepsScan(BaseModel):
     cooldown_days: Mapped[int] = mapped_column(Integer, nullable=False)
     score: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     summary: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    # Report-only data: dependency edges, Scorecards and the remediation plan. NULL for older scans.
+    details: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True, deferred=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -145,6 +147,10 @@ class DepsPackage(BaseModel):
     line: Mapped[int] = mapped_column(Integer, nullable=False)
     pinned: Mapped[bool] = mapped_column(Boolean, nullable=False)
     hashed: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # "direct" is listed in the file; "transitive" is pulled in by another package (file_path is that file, line 0).
+    relation: Mapped[str] = mapped_column(String(12), nullable=False, default="direct", server_default="direct")
+    # Status, latest version, licence, source repository, Scorecard score and dependency paths.
+    meta: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
 
 
 class DepsFinding(BaseModel):
@@ -169,6 +175,8 @@ class DepsFinding(BaseModel):
     fixed_version: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     epss: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     kev: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # CVSS, aliases, affected ranges, references and description of one advisory.
+    advisory: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
 
 
 class AuditLog(BaseModel):

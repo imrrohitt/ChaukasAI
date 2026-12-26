@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from app.models import Account, AccountUser, AccountUserRole, AuditLog, DepsPackage, GithubToken, Role, User
-from app.services.deps import dispatcher, github_client, token_vault
+from app.services.deps import dispatcher, github_client, remediation, token_vault
 from app.services.deps.advisories import merge_advisories
 from app.services.deps.requirements_parser import is_requirements_path, parse_requirements
 from app.services.deps.scan_runner import run_scan
@@ -105,6 +105,24 @@ def _handler(state):
             return httpx.Response(404, json={})
         if host == "raw.githubusercontent.com":
             return httpx.Response(200, text=state["files"][path.split("/", 4)[4]])
+        if host == "api.deps.dev":
+            if state.get("depsdev_down"):
+                return httpx.Response(503)
+            if path.startswith("/v3/projects/"):
+                return httpx.Response(200, json={"starsCount": 7, "scorecard": {"overallScore": 4.5, "checks": [
+                    {"name": "Branch-Protection", "score": 0, "reason": "not enabled", "documentation": {"url": "https://x"}}]}})
+            name, version = path.split("/")[5], path.split("/")[7].split(":")[0]
+            if path.endswith(":dependencies"):
+                nodes = [{"versionKey": {"name": name, "version": version}}]
+                edges = []
+                if name == "django":
+                    nodes += [{"versionKey": {"name": "sqlparse", "version": "0.4.0"}}]
+                    edges = [{"fromNode": 0, "toNode": 1, "requirement": "<0.5"}]
+                return httpx.Response(200, json={"nodes": nodes, "edges": edges})
+            return httpx.Response(200, json={"licenses": ["BSD-3-Clause"], "relatedProjects": [
+                {"relationType": "SOURCE_REPO", "projectKey": {"id": f"github.com/org/{name}"}}]})
+        if host == "api.scorecard.dev":
+            return httpx.Response(404)
         if host == "api.osv.dev":
             if state.get("osv_down"):
                 return httpx.Response(503)
@@ -119,11 +137,19 @@ def _handler(state):
                           database_specific={"severity": "CRITICAL"}),
                     _vuln("PYSEC-1", "3.0.14", aliases=["CVE-2021-1"]),  # duplicate of the first
                 ]
+            if name == "sqlparse" and version == "0.4.0":
+                vulns = [{
+                    "id": "GHSA-bbbb", "aliases": ["CVE-2023-9"], "summary": "Regular expression DoS",
+                    "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"}],
+                    "affected": [{"package": {"ecosystem": "PyPI", "name": "sqlparse"},
+                                  "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0.1"}, {"fixed": "0.4.4"}]}]}],
+                }]
             if name == "evilpkg":
                 vulns = [{"id": "MAL-2025-1", "summary": "Steals tokens", "affected": []}]
             return httpx.Response(200, json={"vulns": vulns})
         if host == "pypi.org":
             data = {
+                "sqlparse": _releases(**{"0_4_0": 1200, "0_4_4": 800, "0_5_0": 300}),
                 "django": _releases(**{"3_0_0": 2000, "3_0_14": 1500, "4_0": 1000}),
                 "requests": _releases(**{"2_31_0": 400}),
                 "evilpkg": _releases(**{"1_0": 100}),
@@ -238,14 +264,14 @@ def test_scan_reports_all_four_layers(client, db, world):
     assert {f["layer"] for f in findings} == {"malware", "vulnerability", "pin", "hash", "cooldown"}
     assert findings[0]["layer"] == "malware" and report["score"] <= 10
     vulns = [f for f in findings if f["layer"] == "vulnerability"]
-    assert len(vulns) == 1
+    assert [f["package"] for f in vulns] == ["django", "sqlparse"]  # listed, then pulled in by it
     assert vulns[0]["kev"] and vulns[0]["epss"] == 0.5 and vulns[0]["fixed_version"] == "3.0.14"
     assert "hunter2tok" not in str(report)
     sources = report["summary"]["sources"]
-    assert sources["osv"]["checked"] == 4 and sources["osv"]["records"] == 3
-    assert sources["pypi"] == {"status": "ok", "checked": 4, "found": 4}
-    assert sources["kev"] == {"status": "ok", "list_size": 1, "checked": 1, "matched": 1}
-    assert sources["epss"] == {"status": "ok", "checked": 1, "scored": 1}
+    assert sources["osv"]["checked"] == 5 and sources["osv"]["records"] == 4
+    assert sources["pypi"] == {"status": "ok", "checked": 5, "found": 5}
+    assert sources["kev"] == {"status": "ok", "list_size": 1, "checked": 2, "matched": 1}
+    assert sources["epss"] == {"status": "ok", "checked": 2, "scored": 1}
     assert DepsPackage.where(db, scan_id=report["id"])[0].name == "django"
     assert {a.action for a in AuditLog.all(db)} == {"github.source.add", "deps.scan"}
 
@@ -337,7 +363,7 @@ def test_token_source_fetches_and_scans_private_repositories(client, db, world):
     assert report["status"] == "completed", report["error"]
     assert any(f["layer"] == "vulnerability" for f in report["findings"])
     state = _data(client.get("/api/v1/deps/sources", headers=headers))[0]
-    assert state["scanned_count"] == 1 and state["vulnerabilities"] == 1
+    assert state["scanned_count"] == 1 and state["vulnerabilities"] == 2
 
     queued = _data(client.post(f"/api/v1/deps/sources/{source['id']}/scan", headers=headers), 202)
     assert queued == {"queued": 2, "left_out": 0}
@@ -525,3 +551,77 @@ def test_map_repositories_to_tokens(client, db, world):
     repos = {r["full_name"]: r for r in _repos(client, headers)}
     assert not repos["octo/app"]["mapped"] and repos["octo/app"]["token_name"] is None
 
+
+
+# -- Detailed report ---------------------------------------------------------
+def test_report_shows_transitive_packages_paths_and_remediation(client, db, world):
+    _tenant(db, "acme", "a@acme.com")
+    headers = _auth(client, "a@acme.com")
+    _connect(client, headers)
+    report = _data(client.get(f"/api/v1/deps/scans/{_scan(client, headers)['id']}", headers=headers))
+
+    packages = {p["name"]: p for p in report["packages"]}
+    child = packages["sqlparse"]
+    assert child["relation"] == "transitive" and child["status"] == "vulnerable"
+    assert child["paths"] == [["django", "sqlparse"]]
+    assert packages["django"]["relation"] == "direct"
+    assert child["license"] == "BSD-3-Clause" and child["scorecard_score"] == 4.5
+    assert report["scorecards"]["org/sqlparse"]["checks"][0]["name"] == "Branch-Protection"
+
+    flaw = next(f for f in report["findings"] if f["package"] == "sqlparse")
+    assert flaw["advisory"]["cvss_score"] == 7.5 and flaw["severity"] == "high"
+    assert flaw["advisory"]["affected_ranges"] == [">= 0.1, < 0.4.4"]
+
+    fix = next(i for i in report["remediation"] if i["package"] == "sqlparse")
+    assert fix["recommended"] == "0.4.4" and fix["relation"] == "transitive" and fix["conflicts"] == []
+    assert report["summary"]["direct_count"] == 4 and report["summary"]["package_count"] == 5
+    assert report["summary"]["risk"]["vulnerability"] == 100  # the file also lists a malicious package
+    assert report["repository_scorecard"] == {"status": "missing", "data": None}
+    assert report["detailed"] is True
+
+
+def test_missing_dependency_data_is_reported_not_hidden(client, db, world):
+    world["depsdev_down"] = True
+    _tenant(db, "acme", "a@acme.com")
+    headers = _auth(client, "a@acme.com")
+    _connect(client, headers)
+    report = _data(client.get(f"/api/v1/deps/scans/{_scan(client, headers)['id']}", headers=headers))
+
+    assert report["status"] == "completed"
+    assert report["summary"]["sources"]["depsdev"]["status"] == "unavailable"
+    assert any("dependency tree is incomplete" in note for note in report["summary"]["notes"])
+
+
+def test_fixed_requirements_file(client, db, world):
+    _tenant(db, "acme", "a@acme.com")
+    headers = _auth(client, "a@acme.com")
+    _connect(client, headers)
+    scan_id = _scan(client, headers)["id"]
+    url = f"/api/v1/deps/scans/{scan_id}/fixed-requirements"
+
+    fix = _data(client.get(f"{url}?file=requirements.txt", headers=headers))
+    assert "django==3.0.14\n" in fix["content"]
+    assert "sqlparse==0.4.4  # security pin" in fix["content"]
+    assert "evilpkg: not changed (no fixed release is listed)" in fix["skipped"]
+    assert client.get(f"{url}?file=../.env", headers=headers).status_code == 404
+
+    _tenant(db, "other", "b@other.com")
+    assert client.get(f"{url}?file=requirements.txt", headers=_auth(client, "b@other.com")).status_code == 404
+
+
+def test_rewrite_keeps_extras_markers_and_comments_and_drops_old_hashes():
+    content = "Django[bcrypt]==3.0.0 ; python_version > '3'  # web\nsix==1.0 \\\n    --hash=sha256:abc\n"
+    items = [
+        {"package": name, "recommended": target, "current": "x", "relation": "direct", "line": line, "conflicts": []}
+        for name, target, line in [("django", "3.0.14", 1), ("six", "1.16.0", 2)]
+    ]
+    fixed, changes, skipped = remediation.apply(content, items)
+    assert fixed == 'Django[bcrypt]==3.0.14; python_version > "3"  # web\nsix==1.16.0\n'
+    assert len(changes) == 2 and not skipped
+
+
+def test_parent_constraint_blocks_a_transitive_pin():
+    edges = [{"from": "requests", "to": "urllib3", "requirements": ["<1.27"]}]
+    assert remediation.constraint_conflicts("urllib3", "2.0.0", edges, {"requests": "2.28.0"}) == [
+        "requests 2.28.0 requires urllib3<1.27"
+    ]

@@ -38,6 +38,8 @@ pytest-asyncio==1.5.0
 httpx==0.29.0
 
 # Utilities
+# CVSS base scores from OSV vectors
+cvss==3.6
 packaging==26.4
 python-multipart==0.0.37
 pyyaml==6.0.5

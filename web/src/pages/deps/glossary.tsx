@@ -10,6 +10,13 @@ export const SOURCES: Record<SourceKey, { name: string; role: string; what: stri
     why: 'Each package and version in your files is looked up here to see whether anyone has reported a flaw in it.',
     url: 'https://osv.dev',
   },
+  depsdev: {
+    name: 'deps.dev',
+    role: 'Dependency tree, licences, Scorecard',
+    what: 'Open Source Insights, a Google service that maps what each published package depends on, its licence and its source repository, with OpenSSF Scorecard results.',
+    why: 'Shows the packages your listed packages pull in, without installing anything. Only package names, versions and public repository names are sent.',
+    url: 'https://deps.dev',
+  },
   pypi: {
     name: 'PyPI',
     role: 'Release dates and versions',
@@ -64,13 +71,14 @@ function result(key: SourceKey, use: SourceUse) {
   if (use.status === 'unavailable') return 'Could not be reached in this run'
   if (use.status === 'not_needed') return 'Not needed: no CVE to look up'
   if (key === 'osv') return `${use.checked} packages looked up, ${use.records} advisory records returned`
+  if (key === 'depsdev') return `Dependency data for ${use.found} of ${use.checked} listed packages`
   if (key === 'pypi') return `${use.found} of ${use.checked} packages found`
   if (key === 'kev') return `${use.checked} CVEs compared with ${use.list_size} listed, ${use.matched} matched`
   return `${use.scored} of ${use.checked} CVEs have a score`
 }
 
 /** The databases a scan uses. With `used` (from a finished scan) it also says what each returned. */
-export function DataSources({ used }: { used?: Record<SourceKey, SourceUse> }) {
+export function DataSources({ used }: { used?: Partial<Record<SourceKey, SourceUse>> }) {
   return (
     <ul className="sources">
       {(Object.keys(SOURCES) as SourceKey[]).map((key) => {

@@ -73,7 +73,7 @@ Security, agent and LLM tools usually arrive as separate products, each with its
 
 ## Chaukas Deps
 
-Connect a GitHub organization, user or repository. Chaukas Deps reads the `requirements*.txt` and `requirements/*.txt` files **as text**, checks every listed package against public security data, and ranks what to fix. Nothing from your repository is installed or executed.
+Connect a GitHub organization, user or repository. Chaukas Deps reads the `requirements*.txt` and `requirements/*.txt` files **as text**, works out what each listed package pulls in, checks every package against public security data, and ranks what to fix. Nothing from your repository is installed or executed.
 
 ### Five layers of protection
 
@@ -87,13 +87,29 @@ Connect a GitHub organization, user or repository. Chaukas Deps reads the `requi
 
 Every scan starts at **100** and subtracts these, giving one health score per repository.
 
+### The report
+
+| Section | What it shows |
+| --- | --- |
+| **01 Executive summary** | Health score, package counts, severity, what to fix first and three risk dimensions |
+| **02 Vulnerability overview** | Advisories by severity |
+| **03 Dependency inventory** | Direct and transitive packages with version, latest release, status, Scorecard and licence |
+| **04 Vulnerability details** | CVSS, EPSS, affected and fixed versions, references and the dependency path |
+| **05 Dependency graph** | Which package brings in which |
+| **06 Supply chain** | OpenSSF Scorecard checks, plus pin, hash and cooldown findings |
+| **07 Remediation center** | Recommended versions, breaking-change and constraint warnings, a rewritten `requirements.txt` |
+
+Reports can be downloaded as Markdown or JSON, or printed.
+
+The health score (higher is better) is separate from the three risk dimensions (lower is better): **vulnerability** (how bad the known flaws are), **supply chain** (how well the packages are maintained) and **dependency** (how hard the vulnerable ones are to fix). Each report explains how they are calculated.
+
 ### A tour
 
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/assets/screenshots/report.jpg" alt="Scan report with health score, data sources and findings per layer">
-<p><b>Report.</b> Score, what changed since the last run, the data it was checked against, and fixes in priority order.</p>
+<img src="docs/assets/screenshots/report.jpg" alt="Scan report with executive summary, severity and risk dimensions">
+<p><b>Report.</b> Seven sections, from a five-second summary to a fixed requirements file.</p>
 </td>
 <td width="50%" valign="top">
 <img src="docs/assets/screenshots/history.jpg" alt="Health score over time and scan history">
@@ -121,6 +137,8 @@ Every scan starts at **100** and subtracts these, giving one health score per re
 | --- | --- |
 | [OSV.dev](https://osv.dev) | Vulnerability and malicious-package records |
 | [PyPI](https://pypi.org) | Published versions and release dates |
+| [deps.dev](https://deps.dev) | Dependency tree, licences, source repositories and OpenSSF Scorecard |
+| [OpenSSF Scorecard](https://scorecard.dev) | Practices of the scanned repository, if it is public |
 | [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) | Flaws that attackers are exploiting now |
 | [EPSS](https://www.first.org/epss/) | Probability that a flaw will be exploited |
 
@@ -135,7 +153,7 @@ sequenceDiagram
     participant A as API
     participant Q as Celery worker
     participant G as GitHub
-    participant S as OSV · PyPI · KEV · EPSS
+    participant S as OSV · PyPI · deps.dev · KEV · EPSS
 
     U->>W: Scan repository
     W->>A: POST /api/v1/deps/scans
@@ -151,14 +169,15 @@ sequenceDiagram
 
 - Repository code is **never installed or executed**; only the files a scan needs are read.
 - Tokens are encrypted (Fernet) before they reach the database, shown only as their last four characters, and sent only to `api.github.com`.
-- Package names and versions, including those from private repositories, are looked up on OSV.dev and PyPI.
+- Package names and versions, including those from private repositories, are looked up on OSV.dev, PyPI and deps.dev. The name of a private repository is never sent to the Scorecard service.
+- A fixed requirements file is built in memory when you ask for it (needs `deps:scan`) and is not stored.
 - Every company member with `deps:view` can see repository names and reports, private repositories included.
 
 Use a [fine-grained token](https://github.com/settings/personal-access-tokens/new) with **Contents: Read** and **Metadata: Read**, and nothing else.
 
 ### Current limits
 
-Only packages written in requirement files are checked, not their transitive dependencies. A scan covers up to 400 requirement lines. A company can store 20 tokens and connect 50 GitHub entries. Fix pull requests, "Login with GitHub", CI checks, alerts and scheduled rescans are **not built yet**.
+Transitive packages are estimated from published metadata, so a real install can pick different versions; scan a fully pinned lock file for exact results. Scans made before the detailed report need to be run again to show the tree. A scan covers up to 400 requirement lines. A company can store 20 tokens and connect 50 GitHub entries. Fix pull requests, "Login with GitHub", CI checks, alerts and scheduled rescans are **not built yet**.
 
 ## Architecture
 

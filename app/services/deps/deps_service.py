@@ -12,9 +12,9 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.models.account import Account
-from app.models.deps import AuditLog, DepsFinding, DepsRepository, DepsScan, GithubSource, GithubToken
+from app.models.deps import AuditLog, DepsFinding, DepsPackage, DepsRepository, DepsScan, GithubSource, GithubToken
 from app.models.user import User
-from app.services.deps import dispatcher, github_client, sync_runner, token_vault
+from app.services.deps import dispatcher, github_client, remediation, sync_runner, token_access, token_vault
 
 DEFAULT_COOLDOWN_DAYS = 7
 QUEUE_TIMEOUT = timedelta(minutes=60)
@@ -681,12 +681,62 @@ class DepsService:
             for key, f in (before or {}).items() if key not in issues[scan.id]
         ]
         fixed.sort(key=lambda f: (f["package"] or "", f["vuln_id"] or ""))
+        packages = self.db.execute(
+            select(DepsPackage)
+            .where(DepsPackage.scan_id == scan_id, DepsPackage.account_id == self.account_id)
+            .order_by(DepsPackage.relation, DepsPackage.name, DepsPackage.id)
+        ).scalars()
+        details = scan.details or {}
         return {
             **self._scan_dict(scan, repo),
+            "packages": [
+                {
+                    "id": p.id, "name": p.name, "specifier": p.specifier, "version": p.resolved_version,
+                    "file_path": p.file_path, "line": p.line or None, "pinned": p.pinned, "hashed": p.hashed,
+                    "relation": p.relation, **(p.meta or {}),
+                }
+                for p in packages
+            ],
+            # False for runs made before the dependency tree was recorded.
+            "detailed": scan.details is not None,
+            "edges": details.get("edges", []),
+            "scorecards": details.get("scorecards", {}),
+            "repository_scorecard": details.get("repository_scorecard"),
+            "remediation": details.get("remediation", []),
             "findings": findings,
             "fixed": fixed,
             "previous": previous,
             "run_number": run["number"] if run else None,
+        }
+
+    def fixed_requirements(self, scan_id: int, path: str) -> dict:
+        """Read one requirements file again at the scanned commit and apply the recommended versions.
+
+        The file is rewritten in memory and returned; it is not stored.
+        """
+        row = self.db.execute(self._scan_rows().where(DepsScan.id == scan_id)).first()
+        if not row:
+            raise DepsError("Scan not found", 404)
+        scan, repo = row
+        if scan.status != "completed" or not scan.details or path not in (scan.summary or {}).get("files", []):
+            raise DepsError("No fix is available for that file. Scan the repository again.", 404)
+        source = self.db.get(GithubSource, repo.source_id) if repo.source_id else None
+        if not source or source.account_id != self.account_id:
+            raise DepsError("This repository is no longer connected", 409)
+        token = token_access.token_for_repository(self.db, repo, source)
+        with github_client.build_http_client() as http:
+            github = github_client.GithubClient(http, token_access.secret(token))
+            content = github.get_file(repo.full_name, scan.commit_sha, path)
+        items = [i for i in scan.details.get("remediation", []) if i["file_path"] == path]
+        fixed, changes, skipped = remediation.apply(content, items)
+        warnings = []
+        if changes and "--hash" in content:
+            warnings.append("This file uses hashes. Regenerate them before installing (pip-compile --generate-hashes).")
+        self._audit("deps.requirements.fix", f"{repo.full_name}:{path}")
+        self.db.commit()
+        return {
+            "path": path, "commit_sha": scan.commit_sha, "original": content, "content": fixed,
+            "changes": changes, "skipped": skipped, "warnings": warnings,
         }
 
     def status(self) -> dict:

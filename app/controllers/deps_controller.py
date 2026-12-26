@@ -158,6 +158,12 @@ class DepsController(BaseController, Authenticatable):
     async def scans(self):
         return await self._run("view", lambda s: s.scans())
 
+    async def fixed_requirements(self):
+        scan_id = self.request.path_params["id"]
+        path = self.request.query_params.get("file", "")[:512]
+        # Reads repository content with the company token, so it needs more than view access.
+        return await self._run("scan", lambda s: s.fixed_requirements(scan_id, path))
+
     async def scan(self):
         scan_id = self.request.path_params["id"]
         return await self._run("view", lambda s: s.scan_report(scan_id))

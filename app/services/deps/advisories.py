@@ -6,6 +6,8 @@ from datetime import datetime
 from typing import Any
 
 import httpx
+from cvss import CVSS3, CVSS4
+from cvss.exceptions import CVSSError
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
@@ -76,6 +78,18 @@ def fetch_pypi(http: httpx.Client, name: str) -> dict[str, Any] | None:
     return {"releases": releases}
 
 
+def cvss_of(members: list[dict[str, Any]]) -> tuple[float | None, str | None]:
+    """Base score and vector. CVSS 3 is preferred, being what most tools show; otherwise CVSS 4."""
+    vectors = {s.get("type"): s.get("score") for m in members for s in m.get("severity", [])}
+    for kind, parser in (("CVSS_V3", CVSS3), ("CVSS_V4", CVSS4)):
+        if vectors.get(kind):
+            try:
+                return float(parser(vectors[kind]).base_score), vectors[kind]
+            except (CVSSError, ValueError, KeyError):
+                continue
+    return None, None
+
+
 def merge_advisories(name: str, vulns: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """OSV lists one flaw under several IDs (GHSA, PYSEC, CVE). Merge them by alias."""
     groups: list[tuple[set[str], list[dict[str, Any]]]] = []
@@ -95,6 +109,7 @@ def merge_advisories(name: str, vulns: list[dict[str, Any]]) -> list[dict[str, A
         summary = next((m["summary"] for m in members if m.get("summary")), None)
         details = next((m["details"] for m in members if m.get("details")), "")
         fixes: set[Version] = set()
+        ranges: list[str] = []
         for member in members:
             for affected in member.get("affected", []):
                 package = affected.get("package", {})
@@ -103,7 +118,16 @@ def merge_advisories(name: str, vulns: list[dict[str, Any]]) -> list[dict[str, A
                 for rng in affected.get("ranges", []):
                     if rng.get("type") != "ECOSYSTEM":
                         continue
+                    introduced = None
                     for event in rng.get("events", []):
+                        if "introduced" in event:
+                            introduced = event["introduced"]
+                        end = event.get("fixed") or event.get("last_affected")
+                        if end:
+                            start = f">= {introduced}, " if introduced not in (None, "0") else ""
+                            text = f"{start}{'<' if event.get('fixed') else '<='} {end}"
+                            if text not in ranges:
+                                ranges.append(text)
                         fixed = parse_version(event.get("fixed", "")) if event.get("fixed") else None
                         if fixed:
                             fixes.add(fixed)
@@ -111,8 +135,21 @@ def merge_advisories(name: str, vulns: list[dict[str, Any]]) -> list[dict[str, A
         primary = next((i for i in sorted(ids) if i.startswith("MAL-")), None) or (
             cves[0] if cves else members[0]["id"]
         )
+        score, vector = cvss_of(members)
+        if not severities and score is not None:
+            severities = ["critical" if score >= 9 else "high" if score >= 7 else "medium" if score >= 4 else "low"]
+        references = [r["url"] for m in members for r in m.get("references", []) if str(r.get("url", "")).startswith("https://")]
+        published = sorted(m["published"] for m in members if m.get("published"))
         merged.append(
             {
+                "aliases": sorted(i for i in ids if i != primary),
+                "cvss_score": score,
+                "cvss_vector": vector,
+                "cwes": sorted({c for m in members for c in (m.get("database_specific") or {}).get("cwe_ids", [])}),
+                "references": list(dict.fromkeys(references))[:8],
+                "published": published[0] if published else None,
+                "details": details.strip()[:4000],
+                "affected_ranges": ranges[:6],
                 "id": primary,
                 "cves": cves,
                 "malware": any(i.startswith("MAL-") for i in ids),

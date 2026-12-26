@@ -11,6 +11,7 @@ from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
 from app.services.deps import advisories as adv
+from app.services.deps import depsdev, graph, remediation, risk
 from app.services.deps.requirements_parser import ParsedFile, ParsedRequirement
 
 MAX_PACKAGES = 400
@@ -61,10 +62,55 @@ def _finding(layer: str, severity: str, req: ParsedRequirement | None, path: str
         "file_path": path,
         "version": None,
         "vuln_id": None,
+        "advisory": None,
         "fixed_version": None,
         "epss": None,
         "kev": False,
         **values,
+    }
+
+
+def _advisory(item: dict, relation: str) -> dict:
+    keys = ("aliases", "cvss_score", "cvss_vector", "cwes", "references", "published", "details", "affected_ranges")
+    return {**{k: item[k] for k in keys}, "fixes": [str(v) for v in item["fixes"]], "summary": item["summary"][:500], "relation": relation}
+
+
+def _package_meta(
+    row: dict, info: dict | None, extra: dict | None, project: dict | None, findings: list[dict]
+) -> dict[str, Any]:
+    """Everything the report shows about one package beyond the line in the file."""
+    version = adv.parse_version(row["resolved_version"]) if row["resolved_version"] else None
+    stable = sorted(v for v, r in info["releases"].items() if not r["yanked"] and not v.is_prerelease) if info else []
+    latest = stable[-1] if stable else None
+    release = info["releases"].get(version) if info and version else None
+    newest = info["releases"][latest] if latest else None
+    own = [f for f in findings if f["package"] == row["name"] and f["version"] == row["resolved_version"]]
+    flaws = [f for f in own if f["layer"] == "vulnerability" and f["vuln_id"]]
+    outdated = bool(version and latest and (latest.major, latest.minor) > (version.major, version.minor))
+    if any(f["layer"] == "malware" for f in findings if f["package"] == row["name"]):
+        status = "malicious"
+    elif flaws:
+        status = "vulnerable"
+    elif not info or not version:
+        status = "unchecked"
+    else:
+        status = "outdated" if outdated else "secure"
+    worst = max((f["severity"] for f in flaws), key=adv.SEVERITY_ORDER.get, default=None)
+    card = (project or {}).get("scorecard")
+    return {
+        "status": status,
+        "outdated": outdated,
+        "vulnerability_count": len(flaws),
+        "worst_severity": "critical" if status == "malicious" else worst,
+        "latest_version": newest["raw"] if newest else None,
+        "latest_released_at": newest["uploaded"].isoformat() if newest and newest["uploaded"] else None,
+        "released_at": release["uploaded"].isoformat() if release and release["uploaded"] else None,
+        "yanked": bool(release and release["yanked"]),
+        "license": (extra or {}).get("license"),
+        "repository": (extra or {}).get("repo"),
+        "deprecated": bool((extra or {}).get("deprecated")),
+        "scorecard_score": card["score"] if card else None,
+        "stars": (project or {}).get("stars"),
     }
 
 
@@ -87,8 +133,26 @@ def analyze(
         names = sorted({req.name for _, req in entries if not req.url})
         pypi = dict(zip(names, pool.map(lambda n: adv.fetch_pypi(http, n), names)))
         resolved = [None if req.url else _resolve(req, pypi.get(req.name)) for _, req in entries]
+
+        # What each listed package pulls in (deps.dev), then look those up like any other package.
+        roots = [(req.name, v, path) for (path, req), v in zip(entries, resolved) if not req.url and v and pypi.get(req.name)]
+        root_keys = sorted({(name, version) for name, version, _ in roots})
+        answers = dict(zip(root_keys, pool.map(lambda k: depsdev.fetch_graph(http, *k), root_keys)))
+        graphs = {key: data for key, (status, data) in answers.items() if status == "ok"}
+        transitive, edges = graph.combine(roots, graphs)
+        direct_count = len(entries)
+        for name, item in transitive.items():
+            entries.append((item["file_path"], ParsedRequirement(name, "", 0, item["version"], False)))
+            resolved.append(item["version"])
+        extra = sorted(set(transitive) - set(pypi))
+        pypi.update(zip(extra, pool.map(lambda n: adv.fetch_pypi(http, n), extra)))
+
         keys = sorted({(req.name, v) for (_, req), v in zip(entries, resolved) if not req.url}, key=str)
         raw_vulns = dict(zip(keys, pool.map(lambda k: adv.query_osv(http, *k), keys)))
+        versioned = [k for k in keys if k[1]]
+        info_by_key = dict(zip(versioned, pool.map(lambda k: depsdev.fetch_version(http, *k), versioned)))
+        repos = sorted({i["repo"] for i in info_by_key.values() if i and i["repo"]})
+        projects = dict(zip(repos, pool.map(lambda r: depsdev.fetch_project(http, r), repos)))
 
     merged = {}
     for (name, version), vulns in raw_vulns.items():
@@ -123,7 +187,8 @@ def analyze(
     packages: list[dict[str, Any]] = []
     upgrades: dict[tuple[str, str | None], tuple[str | None, bool]] = {}
 
-    for (path, req), version in zip(entries, resolved):
+    for index, ((path, req), version) in enumerate(zip(entries, resolved)):
+        relation = "direct" if index < direct_count else "transitive"
         packages.append(
             {
                 "name": req.name,
@@ -133,6 +198,7 @@ def analyze(
                 "line": req.line,
                 "pinned": bool(req.pinned_version),
                 "hashed": req.hashed,
+                "relation": relation,
             }
         )
         if req.url:
@@ -158,7 +224,7 @@ def analyze(
                 )
             )
 
-        if not req.pinned_version:
+        if relation == "direct" and not req.pinned_version:
             range_text = f"allows a range ({req.specifier})" if req.specifier else "has no version at all"
             findings.append(
                 _finding(
@@ -185,6 +251,7 @@ def analyze(
                         "malware", "critical", req, path,
                         version=version, vuln_id=item["id"],
                         title=f"{req.name} is reported as malicious",
+                        advisory=_advisory(item, relation),
                         explanation=item["summary"][:1000],
                         fix="Remove this package now, then rotate any secrets on machines that installed it.",
                     )
@@ -216,13 +283,14 @@ def analyze(
                     version=version, vuln_id=item["id"], fixed_version=target,
                     epss=item_epss, kev=exploited,
                     title=f"{req.name} {version} has a known vulnerability",
+                    advisory=_advisory(item, relation),
                     explanation=explanation,
                     fix=fix,
                 )
             )
 
         release = info["releases"].get(current) if info and current else None
-        if release and release["uploaded"] and cooldown_days > 0:
+        if relation == "direct" and release and release["uploaded"] and cooldown_days > 0:
             age = now - release["uploaded"]
             if age < timedelta(days=cooldown_days):
                 findings.append(
@@ -262,15 +330,59 @@ def analyze(
             notes.append(f"{path}: not checked — " + "; ".join(parsed.skipped[:10]))
 
     findings.sort(key=lambda f: (-f["priority"], f["package"] or "", f["vuln_id"] or ""))
-    score, deductions = score_findings(findings, packages)
-    notes.append("Only packages listed in these files were checked, not the packages they pull in.")
+    direct_packages = [p for p in packages if p["relation"] == "direct"]
+    score, deductions = score_findings(findings, direct_packages)
+
+    direct_names = {p["name"] for p in direct_packages}
+    scorecards: dict[str, dict] = {}
+    for package in packages:
+        key = (package["name"], package["resolved_version"])
+        extra_info = info_by_key.get(key)
+        project = projects.get(extra_info["repo"]) if extra_info and extra_info["repo"] else None
+        meta = _package_meta(package, pypi.get(package["name"]), extra_info, project, findings)
+        chains, path_count = graph.paths_to(package["name"], direct_names, edges)
+        if package["relation"] == "direct":
+            chains = [[package["name"]], *[c for c in chains if len(c) > 1]][: graph.MAX_PATHS]
+            path_count = max(1, path_count)
+        meta.update(paths=chains, path_count=path_count)
+        package["meta"] = meta
+        if meta["repository"] and project and project["scorecard"]:
+            scorecards[meta["repository"]] = project["scorecard"]
+
+    plan = _remediation_plan(packages, findings, edges, upgrades)
+    graph_failed = sum(1 for status, _ in answers.values() if status != "ok")
+    unresolved = sum(1 for (_, req), v in zip(entries[:direct_count], resolved[:direct_count]) if req.url or not v)
+    sources["depsdev"] = {
+        "status": "not_needed" if not root_keys else "unavailable" if graph_failed == len(root_keys) else "ok",
+        "checked": len(root_keys), "found": len(root_keys) - graph_failed,
+    }
+    if graph_failed or unresolved:
+        notes.append(
+            f"The dependency tree is incomplete: deps.dev had no data for {graph_failed} listed package(s) "
+            f"and {unresolved} had no version to look up."
+        )
+    notes.append(
+        "Transitive packages and their versions are estimated from published metadata. "
+        "A real install can pick different versions; scan a fully pinned lock file for exact results."
+    )
     return {
         "findings": findings,
         "packages": packages,
+        "details": {"edges": edges, "scorecards": scorecards, "remediation": plan},
         "score": score,
         "summary": {
             "files": sorted(files),
             "package_count": len(packages),
+            "direct_count": len(direct_packages),
+            "status_counts": {
+                s: sum(1 for p in packages if p["meta"]["status"] == s)
+                for s in ("malicious", "vulnerable", "outdated", "secure", "unchecked")
+            },
+            "risk": {
+                "vulnerability": risk.vulnerability_risk(findings),
+                "supply_chain": risk.supply_chain_risk([p["meta"] for p in packages]),
+                "dependency": risk.dependency_risk(plan),
+            },
             "deductions": deductions,
             "severity": {s: sum(1 for f in findings if f["severity"] == s) for s in adv.SEVERITY_ORDER},
             "layers": {name: sum(1 for f in findings if f["layer"] == name) for name in _LAYER_BASE},
@@ -278,6 +390,47 @@ def analyze(
             "sources": sources,
         },
     }
+
+
+def _remediation_plan(
+    packages: list[dict], findings: list[dict], edges: list[dict], upgrades: dict
+) -> list[dict[str, Any]]:
+    versions = {p["name"]: p["resolved_version"] for p in packages}
+    plan = []
+    seen = set()
+    for package in packages:
+        meta = package["meta"]
+        key = (package["name"], package["resolved_version"], package["file_path"], package["line"])
+        if meta["status"] not in ("vulnerable", "malicious") or key in seen:
+            continue
+        seen.add(key)
+        malicious = meta["status"] == "malicious"
+        target, verified = upgrades.get((package["name"], package["resolved_version"]), (None, False))
+        item = {
+            "package": package["name"],
+            "current": package["resolved_version"],
+            "recommended": None if malicious else target,
+            "verified": verified,
+            "change": remediation.change_kind(package["resolved_version"], target) if target else None,
+            "relation": package["relation"],
+            "file_path": package["file_path"],
+            "line": package["line"] or None,
+            "hashed": package["hashed"],
+            "severity": meta["worst_severity"],
+            "exploited": any(f["kev"] for f in findings if f["package"] == package["name"]),
+            "fixes_count": meta["vulnerability_count"],
+            "path_count": meta["path_count"],
+            "via": [c[0] for c in meta["paths"] if len(c) > 1],
+            "conflicts": [],
+        }
+        if target and package["relation"] == "transitive":
+            item["conflicts"] = remediation.constraint_conflicts(package["name"], target, edges, versions)
+        item["warnings"] = remediation.warnings_for(item)
+        if malicious:
+            item["warnings"] = ["Remove this package now and rotate secrets on machines that installed it."]
+        plan.append(item)
+    plan.sort(key=lambda i: (not i["exploited"], -adv.SEVERITY_ORDER.get(i["severity"] or "info", 0), i["package"]))
+    return plan
 
 
 def score_findings(findings: list[dict], packages: list[dict]) -> tuple[int, dict[str, int]]:

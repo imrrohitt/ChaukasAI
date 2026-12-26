@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.helpers.logger import get_logger
 from app.models.deps import DepsFinding, DepsPackage, DepsRepository, DepsScan, GithubSource
-from app.services.deps import github_client, token_access
+from app.services.deps import depsdev, github_client, token_access
 from app.services.deps.advisories import AdvisoryError
 from app.services.deps.analyzer import analyze
 from app.services.deps.requirements_parser import is_requirements_path, parse_requirements
@@ -51,6 +51,7 @@ def run_scan(db: Session, scan_id: int) -> None:
         scan.commit_sha = sha
         scan.score = result["score"]
         scan.summary = result["summary"]
+        scan.details = result.get("details")
         scan.status = "completed"
         scan.finished_at = datetime.now(timezone.utc)
         db.commit()
@@ -91,4 +92,10 @@ def _collect_and_analyze(github, http, repo: DepsRepository, cooldown_days: int)
     ci = [github.get_file(repo.full_name, sha, p) for p in workflows[:15]]
     result = analyze(http, files, cooldown_days=cooldown_days, ci_workflows=ci)
     result["summary"]["notes"] = notes + result["summary"]["notes"]
+    # The scanned repository's own practices. A private repository's name is never sent out.
+    if repo.is_private:
+        result["details"]["repository_scorecard"] = {"status": "private", "data": None}
+    else:
+        status, card = depsdev.fetch_repo_scorecard(http, repo.full_name)
+        result["details"]["repository_scorecard"] = {"status": status, "data": card}
     return result, sha

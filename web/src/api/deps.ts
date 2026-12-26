@@ -3,7 +3,7 @@ import { api } from './client'
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info'
 export type Layer = 'malware' | 'vulnerability' | 'pin' | 'hash' | 'cooldown'
 
-export type SourceKey = 'osv' | 'pypi' | 'kev' | 'epss'
+export type SourceKey = 'osv' | 'pypi' | 'kev' | 'epss' | 'depsdev'
 
 export interface SourceUse {
   status: 'ok' | 'unavailable' | 'not_needed'
@@ -14,6 +14,9 @@ export interface SourceUse {
   matched?: number
   scored?: number
 }
+
+export type PackageStatus = 'malicious' | 'vulnerable' | 'outdated' | 'secure' | 'unchecked'
+export type Relation = 'direct' | 'transitive'
 
 export interface Scan {
   id: number
@@ -31,7 +34,10 @@ export interface Scan {
     severity?: Record<Severity, number>
     layers?: Record<Layer, number>
     notes?: string[]
-    sources?: Record<SourceKey, SourceUse>
+    sources?: Partial<Record<SourceKey, SourceUse>>
+    direct_count?: number
+    status_counts?: Record<PackageStatus, number>
+    risk?: { vulnerability: number; supply_chain: number; dependency: number }
   }
   cooldown_days: number
   created_at: string
@@ -53,6 +59,89 @@ export interface Finding {
   epss: number | null
   kev: boolean
   is_new: boolean
+  advisory: Advisory | null
+}
+
+export interface Advisory {
+  aliases: string[]
+  cvss_score: number | null
+  cvss_vector: string | null
+  cwes: string[]
+  references: string[]
+  published: string | null
+  details: string
+  affected_ranges: string[]
+  fixes: string[]
+  summary: string
+  relation: Relation
+}
+
+/** Fields after `hashed` are missing on runs made before the dependency tree was recorded. */
+export interface Package {
+  id: number
+  name: string
+  specifier: string
+  version: string | null
+  file_path: string
+  line: number | null
+  pinned: boolean
+  hashed: boolean
+  relation: Relation
+  status?: PackageStatus
+  outdated?: boolean
+  vulnerability_count?: number
+  worst_severity?: Severity | null
+  latest_version?: string | null
+  latest_released_at?: string | null
+  released_at?: string | null
+  yanked?: boolean
+  license?: string | null
+  repository?: string | null
+  deprecated?: boolean
+  scorecard_score?: number | null
+  stars?: number | null
+  paths?: string[][]
+  path_count?: number
+}
+
+export interface Edge {
+  from: string
+  to: string
+  requirements: string[]
+}
+
+export interface Scorecard {
+  score: number
+  date: string | null
+  checks: { name: string; score: number; reason: string; about: string | null; url: string | null }[]
+}
+
+export interface Remediation {
+  package: string
+  current: string
+  recommended: string | null
+  verified: boolean
+  change: 'patch' | 'minor' | 'major' | 'unknown' | null
+  relation: Relation
+  file_path: string
+  line: number | null
+  severity: Severity | null
+  exploited: boolean
+  fixes_count: number
+  path_count: number
+  via: string[]
+  conflicts: string[]
+  warnings: string[]
+}
+
+export interface FixedFile {
+  path: string
+  commit_sha: string
+  original: string
+  content: string
+  changes: { package: string; from: string; to: string; line: number | null }[]
+  skipped: string[]
+  warnings: string[]
 }
 
 export interface Token {
@@ -158,6 +247,12 @@ export type Report = Scan & {
   fixed: FixedIssue[]
   previous: Run['previous']
   run_number: number | null
+  packages: Package[]
+  detailed: boolean
+  edges: Edge[]
+  scorecards: Record<string, Scorecard>
+  repository_scorecard: { status: 'ok' | 'missing' | 'error' | 'private'; data: Scorecard | null } | null
+  remediation: Remediation[]
 }
 
 export interface Overview {
@@ -196,5 +291,7 @@ export const depsApi = {
     api<{ cooldown_days: number }>('/deps/settings', 'PATCH', { cooldown_days }),
   startScan: (repository_id: number) => api<Scan>('/deps/scans', 'POST', { repository_id }),
   report: (id: number) => api<Report>(`/deps/scans/${id}`),
+  fixedRequirements: (scan_id: number, file: string) =>
+    api<FixedFile>(`/deps/scans/${scan_id}/fixed-requirements?file=${encodeURIComponent(file)}`),
   history: (repository_id: number) => api<History>(`/deps/repositories/${repository_id}`),
 }

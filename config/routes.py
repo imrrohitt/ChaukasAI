@@ -151,6 +151,7 @@ def draw_routes(app: "FastAPI") -> None:
             ("GET", "/deps/scans", "scans"),
             ("POST", "/deps/scans", "start_scan"),
             ("GET", "/deps/scans/{id:int}", "scan"),
+            ("GET", "/deps/scans/{id:int}/fixed-requirements", "fixed_requirements"),
         ):
             router.add_api_route(
                 path, _wrap(DepsController, action, lambda c, a=action: getattr(c, a)()), methods=[method]
