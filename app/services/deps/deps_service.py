@@ -1,8 +1,8 @@
-"""Tenant-scoped operations for Chaukas Deps. Every query filters by account_id."""
+"""Tenant-scoped operations for Chaukas Deps. Every query filters by account_id (the company)."""
 
 from __future__ import annotations
 
-import time
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -12,44 +12,18 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.models.account import Account
-from app.models.deps import AuditLog, DepsFinding, DepsRepository, DepsScan, GithubConnection
-from app.services.deps import dispatcher, github_client
+from app.models.deps import AuditLog, DepsFinding, DepsRepository, DepsScan, GithubSource, GithubToken
+from app.services.deps import dispatcher, github_client, token_vault
 
 DEFAULT_COOLDOWN_DAYS = 7
-STALE_AFTER = timedelta(minutes=15)
-MAX_CONNECTIONS = 10
-LIST_CACHE_SECONDS = 120
-# Public repository lists by login, to stay within GitHub's hourly limit.
-_list_cache: dict[str, tuple[float, list[dict], bool]] = {}
-
-
-def clear_list_cache() -> None:
-    _list_cache.clear()
-
-
-def _list_repositories(http, login: str, refresh: bool) -> tuple[list[dict], bool]:
-    hit = _list_cache.get(login)
-    if hit and not refresh and time.monotonic() - hit[0] < LIST_CACHE_SECONDS:
-        return hit[1], hit[2]
-    repos, truncated = github_client.GithubClient(http).list_repositories(login)
-    _list_cache[login] = (time.monotonic(), repos, truncated)
-    return repos, truncated
-
-
-def _repo_item(data: dict, **extra: Any) -> dict:
-    return {
-        "full_name": data["full_name"],
-        "description": data.get("description"),
-        "language": data.get("language"),
-        "html_url": data["html_url"],
-        "fork": data.get("fork", False),
-        "archived": data.get("archived", False),
-        "pushed_at": data.get("pushed_at"),
-        "added_id": None,
-        "account": None,
-        "latest_scan": None,
-        **extra,
-    }
+QUEUE_TIMEOUT = timedelta(minutes=60)
+RUN_TIMEOUT = timedelta(minutes=15)
+MAX_TOKENS = 20
+MAX_SOURCES = 50
+MAX_SCAN_ALL = 50
+ACTIVE_SCAN = ("queued", "running")
+ACTIVE_SYNC = ("queued", "syncing")
+TOKEN_RE = re.compile(r"^[A-Za-z0-9_]{20,255}$")
 
 
 class DepsError(Exception):
@@ -62,10 +36,22 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
 def _iso(value: datetime | None) -> str | None:
-    if value is None:
-        return None
-    return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).isoformat()
+    return _aware(value).isoformat() if value else None
+
+
+def _expiry(value: str | None) -> datetime | None:
+    """GitHub sends e.g. "2026-03-01 10:00:00 UTC" or "... +0530"."""
+    for fmt in ("%Y-%m-%d %H:%M:%S UTC", "%Y-%m-%d %H:%M:%S %z"):
+        try:
+            return _aware(datetime.strptime(value or "", fmt))
+        except ValueError:
+            continue
+    return None
 
 
 class DepsService:
@@ -81,53 +67,6 @@ class DepsService:
             )
         )
 
-    # -- GitHub accounts ---------------------------------------------------
-    def _connection_rows(self) -> list[GithubConnection]:
-        stmt = select(GithubConnection).where(GithubConnection.account_id == self.account_id)
-        return list(self.db.execute(stmt.order_by(GithubConnection.id)).scalars())
-
-    @staticmethod
-    def _connection_dict(row: GithubConnection) -> dict:
-        return {
-            "id": row.id,
-            "login": row.github_login,
-            "account_type": row.account_type,
-            "avatar_url": row.avatar_url,
-            "connected_at": _iso(row.created_at),
-        }
-
-    def connections(self) -> list[dict]:
-        return [self._connection_dict(r) for r in self._connection_rows()]
-
-    def connect(self, value: str) -> dict:
-        login = github_client.parse_account(value)
-        with github_client.build_http_client() as http:
-            data = github_client.GithubClient(http).get_account(login)
-        rows = self._connection_rows()
-        row = next((r for r in rows if r.github_id == data["id"]), None)
-        if not row:
-            if len(rows) >= MAX_CONNECTIONS:
-                raise DepsError(f"A workspace can connect at most {MAX_CONNECTIONS} GitHub accounts", 409)
-            row = GithubConnection(account_id=self.account_id, created_at=_now())
-        row.connected_by_user_id = self.user_id
-        row.github_login = data["login"]
-        row.github_id = data["id"]
-        row.account_type = data.get("type", "User")
-        row.avatar_url = data.get("avatar_url")
-        self.db.add(row)
-        self._audit("github.connect", data["login"])
-        self._commit("This GitHub account is already connected")
-        _list_cache.pop(data["login"], None)
-        return self._connection_dict(row)
-
-    def disconnect(self, connection_id: int) -> None:
-        row = GithubConnection.find_by(self.db, id=connection_id, account_id=self.account_id)
-        if not row:
-            raise DepsError("GitHub account not found", 404)
-        self._audit("github.disconnect", row.github_login)
-        self.db.delete(row)
-        self.db.commit()
-
     def _commit(self, conflict: str) -> None:
         try:
             self.db.commit()
@@ -135,76 +74,245 @@ class DepsService:
             self.db.rollback()
             raise DepsError(conflict, 409) from None
 
-    # -- Repositories ------------------------------------------------------
-    def _added_rows(self) -> list[DepsRepository]:
-        stmt = select(DepsRepository).where(
-            DepsRepository.account_id == self.account_id, DepsRepository.added_at.is_not(None)
-        )
-        return list(self.db.execute(stmt.order_by(DepsRepository.added_at.desc())).scalars())
+    def _rows(self, model) -> list:
+        stmt = select(model).where(model.account_id == self.account_id).order_by(model.id)
+        return list(self.db.execute(stmt).scalars())
 
-    def _upsert_repository(self, data: dict) -> DepsRepository:
-        repo = DepsRepository.find_by(self.db, account_id=self.account_id, full_name=data["full_name"])
-        if not repo:
-            repo = DepsRepository(account_id=self.account_id, full_name=data["full_name"], created_at=_now())
-        repo.default_branch = data["default_branch"]
-        repo.html_url = data["html_url"]
-        repo.description = (data.get("description") or "")[:500] or None
-        repo.language = data.get("language")
-        self.db.add(repo)
-        return repo
+    def _own(self, model, row_id: int, missing: str):
+        row = model.find_by(self.db, id=row_id, account_id=self.account_id)
+        if not row:
+            raise DepsError(missing, 404)
+        return row
 
-    def repositories(self, refresh: bool = False) -> dict:
-        """Repositories of every connected account plus those added by link."""
-        items: dict[str, dict] = {}
-        errors: list[str] = []
-        truncated: list[str] = []
-        rows = self._connection_rows()
+    # -- Tokens -------------------------------------------------------------
+    @staticmethod
+    def _token_dict(row: GithubToken, source_count: int) -> dict:
+        # The token itself is never part of a response, only its last four characters.
+        return {
+            "id": row.id,
+            "name": row.name,
+            "hint": row.token_hint,
+            "login": row.github_login,
+            "avatar_url": row.avatar_url,
+            "scopes": row.scopes,
+            "status": row.status,
+            "last_error": row.last_error,
+            "expires_at": _iso(row.expires_at),
+            "rate_limit": row.rate_limit,
+            "rate_remaining": row.rate_remaining,
+            "last_used_at": _iso(row.last_used_at),
+            "created_at": _iso(row.created_at),
+            "source_count": source_count,
+        }
+
+    def tokens(self) -> list[dict]:
+        used = [s.token_id for s in self._rows(GithubSource)]
+        return [self._token_dict(t, used.count(t.id)) for t in self._rows(GithubToken)]
+
+    def add_token(self, name: str, value: str) -> dict:
+        name, value = name.strip(), value.strip()
+        if not name:
+            raise DepsError("Give the token a name", 422)
+        if not TOKEN_RE.match(value):
+            raise DepsError("That does not look like a GitHub token (ghp_… or github_pat_…)", 422)
+        rows = self._rows(GithubToken)
+        if len(rows) >= MAX_TOKENS:
+            raise DepsError(f"A company can store at most {MAX_TOKENS} tokens", 409)
+        if any(r.name.lower() == name.lower() for r in rows):
+            raise DepsError("A token with this name already exists", 409)
         with github_client.build_http_client() as http:
-            for conn in rows:
-                try:
-                    repos, more = _list_repositories(http, conn.github_login, refresh)
-                except github_client.GithubError as exc:
-                    # One broken account must not hide the others.
-                    errors.append(f"{conn.github_login}: {exc}")
-                    continue
-                if more:
-                    truncated.append(conn.github_login)
-                for data in repos:
-                    items[data["full_name"]] = _repo_item(data, account=conn.github_login)
-        for repo in self._added_rows():
-            item = items.get(repo.full_name) or _repo_item(
+            github = github_client.GithubClient(http, value)
+            owner = github.get_token_owner()
+        row = GithubToken(
+            account_id=self.account_id,
+            created_by_user_id=self.user_id,
+            name=name,
+            token_encrypted=token_vault.encrypt(value),
+            token_hint=value[-4:],
+            github_login=owner["login"],
+            avatar_url=owner["avatar_url"],
+            scopes=(owner["scopes"] or "")[:500] or None,
+            status="active",
+            expires_at=_expiry(owner["expires"]),
+            rate_limit=github.rate_limit,
+            rate_remaining=github.rate_remaining,
+            last_used_at=_now(),
+            created_at=_now(),
+        )
+        self.db.add(row)
+        self._audit("github.token.add", f"{name} (@{owner['login']})")
+        self._commit("A token with this name already exists")
+        return self._token_dict(row, 0)
+
+    def delete_token(self, token_id: int) -> None:
+        row = self._own(GithubToken, token_id, "Token not found")
+        if GithubSource.find_by(self.db, account_id=self.account_id, token_id=row.id):
+            raise DepsError("Disconnect the sources that use this token first", 409)
+        self._audit("github.token.delete", row.name)
+        self.db.delete(row)
+        self.db.commit()
+
+    # -- Sources ------------------------------------------------------------
+    def _expire_stale(self) -> None:
+        changed = False
+        stmt = select(DepsScan).where(DepsScan.account_id == self.account_id, DepsScan.status.in_(ACTIVE_SCAN))
+        for scan in self.db.execute(stmt).scalars():
+            since, limit = (scan.started_at, RUN_TIMEOUT) if scan.status == "running" else (scan.created_at, QUEUE_TIMEOUT)
+            if _now() - _aware(since or scan.created_at) > limit:
+                scan.status, scan.error, scan.finished_at = "failed", "The scan timed out. Run it again.", _now()
+                changed = True
+        stmt = select(GithubSource).where(
+            GithubSource.account_id == self.account_id, GithubSource.sync_status.in_(ACTIVE_SYNC)
+        )
+        for source in self.db.execute(stmt).scalars():
+            if _now() - _aware(source.sync_requested_at) > RUN_TIMEOUT:
+                source.sync_status, source.sync_error = "failed", "The sync timed out. Run it again."
+                changed = True
+        if changed:
+            self.db.commit()
+
+    def sources(self) -> list[dict]:
+        self._expire_stale()
+        tokens = {t.id: t for t in self._rows(GithubToken)}
+        latest = self._latest_scans()
+        repos: dict[int, list[DepsRepository]] = {}
+        for repo in self._connected_repos():
+            repos.setdefault(repo.source_id, []).append(repo)
+
+        result = []
+        for source in self._rows(GithubSource):
+            scans = [latest[r.id] for r in repos.get(source.id, []) if r.id in latest]
+            done = [s for s in scans if s["status"] == "completed"]
+            token = tokens.get(source.token_id)
+            result.append(
                 {
-                    "full_name": repo.full_name,
-                    "html_url": repo.html_url,
-                    "description": repo.description,
-                    "language": repo.language,
+                    "id": source.id,
+                    "kind": source.kind,
+                    "target": source.target,
+                    "url": f"https://github.com/{source.target}",
+                    "account_type": source.account_type,
+                    "avatar_url": source.avatar_url,
+                    "token": {"id": token.id, "name": token.name, "hint": token.token_hint, "status": token.status}
+                    if token
+                    else None,
+                    "sync_status": source.sync_status,
+                    "sync_error": source.sync_error,
+                    "synced_at": _iso(source.synced_at),
+                    "truncated": source.truncated,
+                    # While syncing, the job's running count; afterwards the repositories linked here.
+                    "repo_count": source.repo_count,
+                    "scanned_count": len(done),
+                    "active_scans": sum(s["status"] in ACTIVE_SCAN for s in scans),
+                    "vulnerabilities": sum(s["summary"].get("layers", {}).get("vulnerability", 0) for s in done),
                 }
             )
-            items[repo.full_name] = {**item, "added_id": repo.id}
-        latest = self._latest_scans_by_name()
-        for name, item in items.items():
-            item["latest_scan"] = latest.get(name)
-        ordered = sorted(items.values(), key=lambda r: r["pushed_at"] or "", reverse=True)
-        ordered.sort(key=lambda r: r["added_id"] is None)  # stable: added ones first
-        return {"repositories": ordered, "errors": errors, "truncated": truncated}
+        return result
 
-    def add_repository(self, value: str) -> dict:
-        full_name = github_client.parse_repository(value)
+    def _queue_sync(self, source: GithubSource) -> None:
+        source.sync_status, source.sync_error, source.sync_requested_at = "queued", None, _now()
+
+    def add_source(self, url: str, token_id: int | None) -> dict:
+        kind, target = github_client.parse_target(url)
+        token = self._own(GithubToken, token_id, "Token not found") if token_id is not None else None
+        secret = token_vault.decrypt(token.token_encrypted) if token else None
         with github_client.build_http_client() as http:
-            data = github_client.GithubClient(http).get_repository(full_name)
-        repo = self._upsert_repository(data)
-        repo.added_at = repo.added_at or _now()
-        self._audit("deps.repository.add", repo.full_name)
-        self._commit("This repository was just added")
-        return _repo_item(data, added_id=repo.id, latest_scan=self._latest_scans_by_name().get(repo.full_name))
+            github = github_client.GithubClient(http, secret)
+            # Fail on a wrong link or a token without access now, not later inside the job.
+            if kind == "repository":
+                target = github.get_repository(target)["full_name"]
+            else:
+                target = github.get_account(target)["login"]
 
-    def remove_repository(self, repository_id: int) -> None:
-        repo = DepsRepository.find_by(self.db, id=repository_id, account_id=self.account_id)
-        if not repo or repo.added_at is None:
-            raise DepsError("Repository not found", 404)
-        repo.added_at = None
-        self._audit("deps.repository.remove", repo.full_name)
+        rows = self._rows(GithubSource)
+        row = next((r for r in rows if r.kind == kind and r.target.lower() == target.lower()), None)
+        if not row:
+            if len(rows) >= MAX_SOURCES:
+                raise DepsError(f"A company can connect at most {MAX_SOURCES} sources", 409)
+            row = GithubSource(
+                account_id=self.account_id, kind=kind, target=target, repo_count=0, truncated=False, created_at=_now()
+            )
+        elif row.sync_status == "syncing":
+            raise DepsError("This source is syncing right now. Try again in a moment.", 409)
+        row.token_id = token.id if token else None
+        row.created_by_user_id = self.user_id
+        self._queue_sync(row)
+        self.db.add(row)
+        self._audit("github.source.add", f"{target} via {token.name if token else 'public access'}")
+        self._commit("This source is already connected")
+        dispatcher.dispatch_sync(row.id)
+        return self._source(row.id)
+
+    def _source(self, source_id: int) -> dict:
+        self.db.expire_all()  # a fast job may already have updated the row
+        return next(s for s in self.sources() if s["id"] == source_id)
+
+    def sync_source(self, source_id: int) -> dict:
+        self._expire_stale()
+        row = self._own(GithubSource, source_id, "Source not found")
+        if row.sync_status in ACTIVE_SYNC:
+            raise DepsError("This source is already syncing", 409)
+        self._queue_sync(row)
+        self._audit("github.source.sync", row.target)
         self.db.commit()
+        dispatcher.dispatch_sync(row.id)
+        return self._source(row.id)
+
+    def delete_source(self, source_id: int) -> None:
+        row = self._own(GithubSource, source_id, "Source not found")
+        linked = DepsRepository.where(self.db, account_id=self.account_id, source_id=row.id)
+        owners = {r.full_name.split("/")[0].lower() for r in linked}
+        for repo in linked:
+            repo.source_id = None
+        self._audit("github.source.delete", row.target)
+        self.db.delete(row)
+        # Another source may also cover some of these repositories: let it pick them up again.
+        others = [
+            s for s in self._rows(GithubSource)
+            if s.id != source_id and s.target.split("/")[0].lower() in owners and s.sync_status not in ACTIVE_SYNC
+        ]
+        for other in others:
+            self._queue_sync(other)
+        self.db.commit()
+        for other in others:
+            dispatcher.dispatch_sync(other.id)
+
+    # -- Repositories -------------------------------------------------------
+    def _connected_repos(self) -> list[DepsRepository]:
+        stmt = select(DepsRepository).where(
+            DepsRepository.account_id == self.account_id, DepsRepository.source_id.is_not(None)
+        )
+        return list(self.db.execute(stmt.order_by(DepsRepository.pushed_at.desc(), DepsRepository.id)).scalars())
+
+    def repositories(self) -> list[dict]:
+        self._expire_stale()
+        tokens = {t.id: t for t in self._rows(GithubToken)}
+        sources = {s.id: s for s in self._rows(GithubSource)}
+        latest = self._latest_scans()
+        items = []
+        for repo in self._connected_repos():
+            source = sources.get(repo.source_id)
+            if not source:
+                continue
+            token = tokens.get(source.token_id)
+            items.append(
+                {
+                    "id": repo.id,
+                    "full_name": repo.full_name,
+                    "description": repo.description,
+                    "language": repo.language,
+                    "html_url": repo.html_url,
+                    "private": repo.is_private,
+                    "fork": repo.is_fork,
+                    "archived": repo.is_archived,
+                    "pushed_at": _iso(repo.pushed_at),
+                    "synced_at": _iso(repo.synced_at),
+                    "source_id": source.id,
+                    "source": source.target,
+                    "token_name": token.name if token else None,
+                    "latest_scan": latest.get(repo.id),
+                }
+            )
+        return items
 
     # -- Settings ----------------------------------------------------------
     def settings(self) -> dict:
@@ -222,56 +330,58 @@ class DepsService:
         self.db.commit()
         return self.settings()
 
-    # -- Scans -------------------------------------------------------------
-    def _expire_stale(self) -> None:
-        stmt = select(DepsScan).where(
-            DepsScan.account_id == self.account_id, DepsScan.status.in_(("queued", "running"))
-        )
-        changed = False
-        for scan in self.db.execute(stmt).scalars():
-            created = scan.created_at if scan.created_at.tzinfo else scan.created_at.replace(tzinfo=timezone.utc)
-            if _now() - created > STALE_AFTER:
-                scan.status, scan.error, scan.finished_at = "failed", "The scan timed out. Run it again.", _now()
-                changed = True
-        if changed:
-            self.db.commit()
-
-    def start_scan(self, value: str) -> dict:
-        full_name = github_client.parse_repository(value)
-        with github_client.build_http_client() as http:
-            data = github_client.GithubClient(http).get_repository(full_name)
-        owners = {r.github_login.lower() for r in self._connection_rows()}
-        known = DepsRepository.find_by(self.db, account_id=self.account_id, full_name=data["full_name"])
-        if data["owner"]["login"].lower() not in owners and not (known and known.added_at):
-            raise DepsError("Connect this repository's GitHub account, or add the repository first", 403)
-
-        self._expire_stale()
-        repo = self._upsert_repository(data)
-        self.db.flush()
-
-        scan = DepsScan(
+    # -- Scans ---------------------------------------------------------------
+    def _new_scan(self, repo: DepsRepository, cooldown_days: int) -> DepsScan:
+        return DepsScan(
             account_id=self.account_id,
             repository_id=repo.id,
             triggered_by_user_id=self.user_id,
             status="queued",
-            cooldown_days=self.settings()["cooldown_days"],
+            cooldown_days=cooldown_days,
             summary={},
             created_at=_now(),
         )
+
+    def start_scan(self, repository_id: int) -> dict:
+        self._expire_stale()
+        repo = self._own(DepsRepository, repository_id, "Repository not found")
+        if repo.source_id is None:
+            raise DepsError("This repository is no longer connected. Connect its source again.", 409)
+        scan = self._new_scan(repo, self.settings()["cooldown_days"])
         self.db.add(scan)
         self._audit("deps.scan", repo.full_name)
-        try:
-            self.db.commit()
-        except IntegrityError:
-            self.db.rollback()
-            raise DepsError("A scan is already running for this repository", 409) from None
-        dispatcher.dispatch_scan(scan.id)
+        self._commit("A scan is already running for this repository")
+        dispatcher.dispatch_scans([scan.id])
+        self.db.expire_all()
         return self._scan_dict(scan, repo)
+
+    def scan_source(self, source_id: int) -> dict:
+        """Queue a scan for every repository of a source that is not already being scanned."""
+        self._expire_stale()
+        source = self._own(GithubSource, source_id, "Source not found")
+        busy = {
+            row for row in self.db.execute(
+                select(DepsScan.repository_id).where(
+                    DepsScan.account_id == self.account_id, DepsScan.status.in_(ACTIVE_SCAN)
+                )
+            ).scalars()
+        }
+        waiting = [r for r in self._connected_repos() if r.source_id == source.id and r.id not in busy]
+        cooldown = self.settings()["cooldown_days"]
+        scans = [self._new_scan(repo, cooldown) for repo in waiting[:MAX_SCAN_ALL]]
+        if not scans:
+            raise DepsError("There is no repository waiting to be scanned here", 409)
+        self.db.add_all(scans)
+        self._audit("deps.scan_all", f"{source.target}: {len(scans)} repositories")
+        self._commit("A scan just started for one of these repositories. Try again.")
+        dispatcher.dispatch_scans([s.id for s in scans])
+        return {"queued": len(scans), "left_out": len(waiting) - len(scans)}
 
     def _scan_dict(self, scan: DepsScan, repo: DepsRepository) -> dict[str, Any]:
         return {
             "id": scan.id,
             "repository": repo.full_name,
+            "repository_id": repo.id,
             "repository_url": repo.html_url,
             "status": scan.status,
             "error": scan.error,
@@ -297,9 +407,8 @@ class DepsService:
         stmt = self._scan_rows().where(DepsScan.id.in_(newest)).order_by(DepsScan.id.desc())
         return self.db.execute(stmt).all()
 
-    def _latest_scans_by_name(self) -> dict[str, dict]:
-        self._expire_stale()
-        return {repo.full_name: self._scan_dict(scan, repo) for scan, repo in self._latest_rows()}
+    def _latest_scans(self) -> dict[int, dict]:
+        return {repo.id: self._scan_dict(scan, repo) for scan, repo in self._latest_rows()}
 
     def scans(self, limit: int = 50) -> list[dict]:
         self._expire_stale()
@@ -323,11 +432,20 @@ class DepsService:
             findings.append(data)
         return {**self._scan_dict(*row), "findings": findings}
 
+    def status(self) -> dict:
+        """Is the background worker listening? (Without one, jobs run inside the web process.)"""
+        return {"worker": dispatcher.worker_ready()}
+
     def overview(self) -> dict:
-        latest = self._latest_scans_by_name().values()
+        self._expire_stale()
+        # Disconnected repositories keep their reports but drop out of the totals.
+        connected = {r.id for r in self._connected_repos()}
+        latest = [scan for repo_id, scan in self._latest_scans().items() if repo_id in connected]
         done = [s for s in latest if s["status"] == "completed" and s["score"] is not None]
         return {
-            "connections": self.connections(),
+            "sources": len(self._rows(GithubSource)),
+            "tokens": len(self._rows(GithubToken)),
+            "repositories": len(connected),
             "repositories_scanned": len(latest),
             "average_score": round(sum(s["score"] for s in done) / len(done)) if done else None,
             "critical": sum(s["summary"].get("severity", {}).get("critical", 0) for s in done),

@@ -28,7 +28,7 @@ export default function DashboardPage() {
       ) : (
         <>
           <div className="stats">
-            <div className="stat"><span>GitHub accounts</span><b>{data.connections.map((c) => c.login).join(', ') || 'Not connected'}</b></div>
+            <div className="stat"><span>Repositories connected</span><b>{data.repositories}</b></div>
             <div className="stat"><span>Repositories scanned</span><b>{data.repositories_scanned}</b></div>
             <div className="stat"><span>Average health score</span><b>{data.average_score ?? '—'}</b></div>
             <div className="stat"><span>Critical / High findings</span><b>{data.critical} / {data.high}</b></div>

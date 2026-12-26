@@ -39,3 +39,5 @@ httpx==0.28.1
 packaging==26.4
 python-multipart==0.0.17
 pyyaml==6.0.2
+# Fernet encryption for stored GitHub tokens (also pulled in by python-jose).
+cryptography==51.0.1

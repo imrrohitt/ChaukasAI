@@ -10,7 +10,7 @@ The repository today ships the platform foundation, the **Identity** module, and
 | --- | --- | --- |
 | Platform | Shipped | FastAPI service, PostgreSQL, migrations, Celery, Redis rate limits, structured logging |
 | Identity | Shipped | Tenants, company profile, users, roles, permissions, bearer tokens, login |
-| Chaukas Deps | Shipped (reports) | Public GitHub repositories, `requirements*.txt` scan, health score, prioritized findings |
+| Chaukas Deps | Shipped (reports) | GitHub repositories (public, or private with a company token), `requirements*.txt` scan, health score, prioritized findings |
 | Security | Planned | Added in a later module |
 | AI agents | Planned | Added in a later module |
 | LLM systems | Planned | Added in a later module |
@@ -135,7 +135,15 @@ curl -X POST localhost:8000/api/v1/auth/login \
 
 ## Chaukas Deps module
 
-Chaukas Deps is the first security module. It appears in the sidebar as **Chaukas Deps** (`/deps`). A workspace connects up to 10 public GitHub users or organizations, and can also add a single public repository by link. A scan then reads `requirements*.txt` and `requirements/*.txt` as text. Nothing from the repository is installed or executed.
+Chaukas Deps is the first security module (`/deps` in the sidebar). A company connects GitHub **sources**, a background job fetches their repositories, and a scan reads `requirements*.txt` and `requirements/*.txt` as text. Nothing from a repository is installed or executed.
+
+**Connecting GitHub** ("+ Add from GitHub"):
+
+1. Pick a saved token, add a new personal access token, or continue without one (public repositories only).
+2. Paste an organization, user or repository link.
+3. The `niyam0.deps_sync` job fetches the repositories; the screen shows the count as it runs.
+
+A company can store up to 20 tokens and connect up to 50 sources. Tokens are encrypted (Fernet) before they are written to `github_tokens`, are never returned by the API (only the last four characters), and are only sent to `api.github.com`. Use a fine-grained token with **Contents: Read** and **Metadata: Read**. Set `TOKEN_ENCRYPTION_KEY` in production; development falls back to `SECRET_KEY`, and changing the key makes saved tokens unreadable. Every member of the company with `deps:view` sees the repository names and reports, including those of private repositories.
 
 The scan checks five layers and stores a health score plus prioritized findings:
 
@@ -145,23 +153,21 @@ The scan checks five layers and stores a health score plus prioritized findings:
 | Vulnerability | Known CVEs and GHSA records, with CISA KEV and EPSS when those feeds are available |
 | Pin | Requirements that are not pinned to an exact version |
 | Hash | Requirements that do not include hashes |
-| Cooldown | Releases newer than the workspace cooldown (7 days by default) |
+| Cooldown | Releases newer than the company cooldown (7 days by default) |
 
-Only packages written in those requirement files are checked, not their transitive dependencies. A scan is capped at 400 requirement lines.
-
-The dashboard shows connected GitHub accounts, repositories scanned, average health score, and critical / high findings. A scan report is at `/deps/scans/{id}`.
+Only packages written in those requirement files are checked, not their transitive dependencies. A scan is capped at 400 requirement lines. Package names and versions (also from private repositories) are looked up on OSV.dev and PyPI.
 
 | Method | Path (under `/api/v1/deps`) | Permission |
 | --- | --- | --- |
-| GET | `/overview`, `/github`, `/repositories`, `/settings`, `/scans`, `/scans/{id}` | `deps:view` |
-| POST | `/scans` | `deps:scan` |
-| POST | `/github`, `/repositories` | `deps:manage` |
-| DELETE | `/github/{id}`, `/repositories/{id}` | `deps:manage` |
+| GET | `/overview`, `/status`, `/tokens`, `/sources`, `/repositories`, `/settings`, `/scans`, `/scans/{id}` | `deps:view` |
+| POST | `/scans`, `/sources/{id}/sync`, `/sources/{id}/scan` | `deps:scan` |
+| POST | `/tokens`, `/sources` | `deps:manage` |
+| DELETE | `/tokens/{id}`, `/sources/{id}` | `deps:manage` |
 | PATCH | `/settings` | `deps:manage` |
 
-Every workspace role can view Deps. `member` and `basic` can also start a scan. Connecting GitHub, adding repositories, and changing the cooldown need `deps:manage`. `admin`, `superadmin`, `site_admin`, and `job_admin` have that key.
+Every role can view. `member` and `basic` can also sync and scan. Tokens, sources and the cooldown need `deps:manage` (`admin`, `superadmin`, `site_admin`, `job_admin`).
 
-Scans go to a Celery worker (`python manage.py worker`). If no worker is running they run in a thread of the web process. GitHub allows 60 API requests an hour without a token; set `GITHUB_TOKEN` (public read only) to raise it. Not built yet: fix pull requests, private repositories, CI check, alerts.
+Run the background worker with `python manage.py worker`. Without one, jobs run inside the web process (meant for local development) and the page shows "Background worker off". Not built yet: fix pull requests, "Login with GitHub", CI check, alerts.
 
 After pulling this module run `python manage.py db migrate` and `python manage.py db seed`.
 
@@ -187,6 +193,7 @@ Settings load from `.env`. `.env` is not committed. `DATABASE_URL` overrides `co
 | `RATE_LIMIT_ENABLED` | `true` | Toggle rate limiting |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | `100` | Window size per user or IP |
 | `GITHUB_TOKEN` | empty | Optional public-read token for Chaukas Deps |
+| `TOKEN_ENCRYPTION_KEY` | empty | Encrypts stored company GitHub tokens; required in production |
 
 ## Commands
 
@@ -220,9 +227,9 @@ Tables: `accounts`, `users`, `account_users`, `roles`, `account_user_roles`, `pe
 
 Sidebar entry: **Chaukas Deps**. New modules register the same way in `web/src/modules.ts` and get a route in `web/src/layout/AppShell.tsx`.
 
-Tables: `github_connections`, `deps_repositories`, `deps_scans`, `deps_packages`, `deps_findings`, `audit_logs`. Every row is scoped by `account_id`.
+Tables: `github_tokens`, `github_sources`, `deps_repositories`, `deps_scans`, `deps_packages`, `deps_findings`, `audit_logs`. Every row is scoped by `account_id`. Stored tokens are encrypted; the API returns only a hint.
 
-Code lives in `app/controllers/deps_controller.py`, `app/services/deps/`, and `app/jobs/deps_scan_job.py`. The UI is under `web/src/pages/deps/`.
+Code lives in `app/controllers/deps_controller.py`, `app/services/deps/`, `app/jobs/deps_scan_job.py`, and `app/jobs/deps_sync_job.py`. The UI is under `web/src/pages/deps/`.
 
 ## Adding a module
 

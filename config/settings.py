@@ -62,6 +62,8 @@ class Settings(BaseSettings):
 
     # Chaukas Deps. Optional token only raises GitHub's rate limit (60/hour without it).
     GITHUB_TOKEN: str = ""
+    # Encrypts stored GitHub tokens. Required in production; development falls back to SECRET_KEY.
+    TOKEN_ENCRYPTION_KEY: str = ""
 
     # Pagination
     DEFAULT_PAGE_SIZE: int = 20

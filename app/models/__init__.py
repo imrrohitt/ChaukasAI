@@ -17,7 +17,7 @@ from app.models.account_user_role import AccountUserRole
 from app.models.permission import Permission
 from app.models.role_permission import RolePermission
 from app.models.department import Department
-from app.models.deps import AuditLog, DepsFinding, DepsPackage, DepsRepository, DepsScan, GithubConnection
+from app.models.deps import AuditLog, DepsFinding, DepsPackage, DepsRepository, DepsScan, GithubSource, GithubToken
 
 __all__ = [
     "User",
@@ -28,7 +28,7 @@ __all__ = [
     "Permission",
     "RolePermission",
     "Department",
-    "GithubConnection",
+    "GithubSource", "GithubToken",
     "DepsRepository",
     "DepsScan",
     "DepsPackage",

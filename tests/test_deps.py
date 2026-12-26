@@ -5,11 +5,12 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 
-from app.models import Account, AccountUser, AccountUserRole, AuditLog, DepsPackage, Role, User
-from app.services.deps import deps_service, dispatcher, github_client
+from app.models import Account, AccountUser, AccountUserRole, AuditLog, DepsPackage, GithubToken, Role, User
+from app.services.deps import dispatcher, github_client, token_vault
 from app.services.deps.advisories import merge_advisories
 from app.services.deps.requirements_parser import is_requirements_path, parse_requirements
 from app.services.deps.scan_runner import run_scan
+from app.services.deps.sync_runner import run_sync
 from tests.conftest import TestingSessionLocal
 
 REQUIREMENTS = """\
@@ -40,11 +41,41 @@ def _vuln(vid, fixed, **extra):
     }
 
 
+GOOD = "ghp_" + "a" * 36
+OTHER_GOOD = "github_pat_" + "b" * 40
+
+
 def _handler(state):
     def handle(request: httpx.Request) -> httpx.Response:
         url, path = str(request.url), request.url.path
         host = request.url.host
+        auth = request.headers.get("authorization", "").removeprefix("Bearer ")
+        if auth:  # a token must only ever travel to GitHub's API
+            assert host == "api.github.com", f"token sent to {host}"
         if host == "api.github.com":
+            if auth and (auth not in (GOOD, OTHER_GOOD) or state.get("revoked")):
+                return httpx.Response(401, json={})
+            secret = {"full_name": "octo/secret", "owner": {"login": "octo"}, "default_branch": "main",
+                      "html_url": "https://github.com/octo/secret", "private": True}
+            if path == "/user":
+                return httpx.Response(200, json={"login": "octo", "id": 4},
+                                      headers={"x-oauth-scopes": "read:org",
+                                               "github-authentication-token-expiration": "2030-01-01 00:00:00 UTC",
+                                               "x-ratelimit-limit": "5000", "x-ratelimit-remaining": "4999"})
+            if path == "/user/repos":
+                app = {"full_name": "octo/app", "owner": {"login": "octo"}, "default_branch": "main",
+                       "html_url": "https://github.com/octo/app", "private": False, "pushed_at": "2026-01-02T00:00:00Z"}
+                return httpx.Response(200, json=[app] if state.get("secret_gone") else [app, secret])
+            if path == "/repos/octo/secret":
+                return httpx.Response(200, json=secret) if auth else httpx.Response(404, json={})
+            if path == "/repos/octo/secret/commits/main":
+                return httpx.Response(200, json={"sha": "b" * 40})
+            if path.startswith("/repos/octo/secret/git/trees/"):
+                return httpx.Response(200, json={"tree": [{"type": "blob", "path": "requirements.txt"}]})
+            if path == "/repos/octo/secret/contents/requirements.txt":
+                return httpx.Response(200, text="django==3.0.0\n")
+            if path.startswith("/repos/octo/app/contents/"):
+                return httpx.Response(200, text=state["files"][path.split("/", 5)[5]])
             if path in ("/users/octo", "/users/other"):
                 login = path.rsplit("/", 1)[1]
                 return httpx.Response(200, json={"login": login, "id": len(login), "type": "User", "avatar_url": None})
@@ -110,21 +141,26 @@ def _handler(state):
 @pytest.fixture
 def world(monkeypatch):
     state = {"files": {"requirements.txt": REQUIREMENTS, "README.md": ""}}
-    deps_service.clear_list_cache()
     monkeypatch.setattr(
         github_client, "build_http_client", lambda: httpx.Client(transport=httpx.MockTransport(_handler(state)))
     )
 
-    def run_now(scan_id):
-        if state.get("hold"):
-            return
-        session = TestingSessionLocal()
-        try:
-            run_scan(session, scan_id)
-        finally:
-            session.close()
+    def runner(job):
+        def run(item_id):
+            if state.get("hold"):
+                return
+            session = TestingSessionLocal()
+            try:
+                job(session, item_id)
+            finally:
+                session.close()
 
-    monkeypatch.setattr(dispatcher, "dispatch_scan", run_now)
+        return run
+
+    scan, sync = runner(run_scan), runner(run_sync)
+    monkeypatch.setattr(dispatcher, "dispatch_scans", lambda ids: [scan(i) for i in ids])
+    monkeypatch.setattr(dispatcher, "dispatch_sync", sync)
+    monkeypatch.setattr(dispatcher, "registered_tasks", lambda: set())
     return state
 
 
@@ -149,15 +185,27 @@ def _auth(client, email):
     return {"Authorization": f"Bearer {r.json()['data']['access_token']}"}
 
 
-def _connect(client, headers, username="octo"):
-    r = client.post("/api/v1/deps/github", headers=headers, json={"username": username})
-    assert r.status_code == 200, r.text
+def _data(r, status=200):
+    assert r.status_code == status, r.text
+    return r.json()["data"]
 
 
-def _scan(client, headers):
-    r = client.post("/api/v1/deps/scans", headers=headers, json={"full_name": "octo/app"})
-    assert r.status_code == 202, r.text
-    return client.get(f"/api/v1/deps/scans/{r.json()['data']['id']}", headers=headers).json()["data"]
+def _connect(client, headers, url="octo", token_id=None):
+    return _data(client.post("/api/v1/deps/sources", headers=headers, json={"url": url, "token_id": token_id}), 201)
+
+
+def _token(client, headers, name="CI token", value=GOOD):
+    return _data(client.post("/api/v1/deps/tokens", headers=headers, json={"name": name, "token": value}), 201)
+
+
+def _repos(client, headers):
+    return _data(client.get("/api/v1/deps/repositories", headers=headers))
+
+
+def _scan(client, headers, name="octo/app"):
+    repo_id = next(r["id"] for r in _repos(client, headers) if r["full_name"] == name)
+    started = _data(client.post("/api/v1/deps/scans", headers=headers, json={"repository_id": repo_id}), 202)
+    return _data(client.get(f"/api/v1/deps/scans/{started['id']}", headers=headers))
 
 
 def test_parser_and_paths():
@@ -193,10 +241,9 @@ def test_scan_reports_all_four_layers(client, db, world):
     assert vulns[0]["kev"] and vulns[0]["epss"] == 0.5 and vulns[0]["fixed_version"] == "3.0.14"
     assert "hunter2tok" not in str(report)
     assert DepsPackage.where(db, scan_id=report["id"])[0].name == "django"
-    assert {a.action for a in AuditLog.all(db)} == {"github.connect", "deps.scan"}
+    assert {a.action for a in AuditLog.all(db)} == {"github.source.add", "deps.scan"}
 
-    repos = client.get("/api/v1/deps/repositories", headers=headers).json()["data"]["repositories"]
-    assert repos[0]["latest_scan"]["id"] == report["id"]
+    assert _repos(client, headers)[0]["latest_scan"]["id"] == report["id"]
     overview = client.get("/api/v1/deps/overview", headers=headers).json()["data"]
     assert overview["repositories_scanned"] == 1 and overview["critical"] >= 1
 
@@ -219,40 +266,125 @@ def test_auth_permissions_and_tenant_isolation(client, db, world):
     _tenant(db, "acme", "a@example.com")
     _tenant(db, "acme", "m@example.com", "member")
     _tenant(db, "globex", "g@example.com")
-    for path in ("overview", "github", "repositories", "scans", "scans/1", "settings"):
+    for path in ("overview", "tokens", "sources", "repositories", "scans", "scans/1", "settings", "status"):
         assert client.get(f"/api/v1/deps/{path}").status_code == 401
     admin, member, outsider = (_auth(client, e) for e in ("a@example.com", "m@example.com", "g@example.com"))
 
-    assert client.post("/api/v1/deps/github", headers=member, json={"username": "octo"}).status_code == 403
-    assert client.post("/api/v1/deps/scans", headers=admin, json={"full_name": "octo/app"}).status_code == 403
-    _connect(client, admin)
+    body = {"name": "x", "token": GOOD}
+    assert client.post("/api/v1/deps/tokens", headers=member, json=body).status_code == 403
+    assert client.post("/api/v1/deps/sources", headers=member, json={"url": "octo"}).status_code == 403
+    token = _token(client, admin)
+    source = _connect(client, admin, "octo", token["id"])
     scan_id = _scan(client, member)["id"]
+    repo_id = _repos(client, admin)[0]["id"]
     assert client.patch("/api/v1/deps/settings", headers=member, json={"cooldown_days": 1}).status_code == 403
+    assert client.delete(f"/api/v1/deps/tokens/{token['id']}", headers=member).status_code == 403
 
+    # Another company sees nothing and cannot use any of these ids.
+    for path in ("tokens", "sources", "repositories", "scans"):
+        assert _data(client.get(f"/api/v1/deps/{path}", headers=outsider)) == []
     assert client.get(f"/api/v1/deps/scans/{scan_id}", headers=outsider).status_code == 404
-    assert client.get("/api/v1/deps/scans", headers=outsider).json()["data"] == []
-    assert client.get("/api/v1/deps/github", headers=outsider).json()["data"] == []
-    # Another account's connection does not allow scanning this repository.
-    _connect(client, outsider, "other")
-    assert client.post("/api/v1/deps/scans", headers=outsider, json={"full_name": "octo/app"}).status_code == 403
+    assert client.post("/api/v1/deps/scans", headers=outsider, json={"repository_id": repo_id}).status_code == 404
+    for method, path in (("post", "sync"), ("post", "scan")):
+        assert getattr(client, method)(f"/api/v1/deps/sources/{source['id']}/{path}", headers=outsider).status_code == 404
+    assert client.delete(f"/api/v1/deps/sources/{source['id']}", headers=outsider).status_code == 404
+    assert client.delete(f"/api/v1/deps/tokens/{token['id']}", headers=outsider).status_code == 404
+    stolen = client.post("/api/v1/deps/sources", headers=outsider, json={"url": "octo", "token_id": token["id"]})
+    assert stolen.status_code == 404
 
 
-def test_validation_private_repo_and_duplicate_scan(client, db, world):
+def test_token_is_encrypted_and_never_returned(client, db, world):
+    _tenant(db, "acme", "a@example.com")
+    headers = _auth(client, "a@example.com")
+    token = _token(client, headers)
+    assert token["login"] == "octo" and token["hint"] == GOOD[-4:] and token["scopes"] == "read:org"
+    assert token["expires_at"].startswith("2030-01-01") and token["rate_remaining"] == 4999
+    stored = GithubToken.all(db)[0].token_encrypted
+    assert GOOD not in stored and token_vault.decrypt(stored) == GOOD
+    for path in ("tokens", "sources", "repositories", "overview"):
+        assert GOOD not in client.get(f"/api/v1/deps/{path}", headers=headers).text
+    for bad, status in (("short", 422), ("has space " * 4, 422), ("ghp_" + "z" * 36, 422)):
+        r = client.post("/api/v1/deps/tokens", headers=headers, json={"name": "bad", "token": bad})
+        assert r.status_code == status and bad not in r.text
+    duplicate = client.post("/api/v1/deps/tokens", headers=headers, json={"name": "ci TOKEN", "token": OTHER_GOOD})
+    assert duplicate.status_code == 409
+    second = _token(client, headers, "Second", OTHER_GOOD)
+    assert [t["name"] for t in _data(client.get("/api/v1/deps/tokens", headers=headers))] == ["CI token", "Second"]
+    assert _data(client.delete(f"/api/v1/deps/tokens/{second['id']}", headers=headers)) is None
+
+
+def test_token_source_fetches_and_scans_private_repositories(client, db, world):
+    _tenant(db, "acme", "a@example.com")
+    headers = _auth(client, "a@example.com")
+    # Without a token only public repositories appear.
+    public = _connect(client, headers, "https://github.com/octo")
+    assert [r["full_name"] for r in _repos(client, headers)] == ["octo/app"]
+
+    token = _token(client, headers)
+    source = _connect(client, headers, "https://github.com/octo", token["id"])
+    assert source["id"] == public["id"] and source["token"]["name"] == "CI token"
+    assert source["sync_status"] == "completed" and source["repo_count"] == 2
+    repos = {r["full_name"]: r for r in _repos(client, headers)}
+    assert repos["octo/secret"]["private"] and repos["octo/secret"]["token_name"] == "CI token"
+
+    report = _scan(client, headers, "octo/secret")
+    assert report["status"] == "completed", report["error"]
+    assert any(f["layer"] == "vulnerability" for f in report["findings"])
+    state = _data(client.get("/api/v1/deps/sources", headers=headers))[0]
+    assert state["scanned_count"] == 1 and state["vulnerabilities"] == 1
+
+    queued = _data(client.post(f"/api/v1/deps/sources/{source['id']}/scan", headers=headers), 202)
+    assert queued == {"queued": 2, "left_out": 0}
+
+    # A repository GitHub stops returning leaves the list on the next sync; its reports stay.
+    world["secret_gone"] = True
+    synced = _data(client.post(f"/api/v1/deps/sources/{source['id']}/sync", headers=headers), 202)
+    assert synced["repo_count"] == 1
+    assert client.get(f"/api/v1/deps/scans/{report['id']}", headers=headers).status_code == 200
+
+    in_use = client.delete(f"/api/v1/deps/tokens/{token['id']}", headers=headers)
+    assert in_use.status_code == 409
+    _data(client.delete(f"/api/v1/deps/sources/{source['id']}", headers=headers))
+    assert _repos(client, headers) == []
+    overview = _data(client.get("/api/v1/deps/overview", headers=headers))
+    assert overview["repositories_scanned"] == 0 and overview["critical"] == 0
+    _data(client.delete(f"/api/v1/deps/tokens/{token['id']}", headers=headers))
+
+
+def test_revoked_token_is_reported(client, db, world):
+    _tenant(db, "acme", "a@example.com")
+    headers = _auth(client, "a@example.com")
+    token = _token(client, headers)
+    source = _connect(client, headers, "octo", token["id"])
+    world["revoked"] = True
+    assert client.post("/api/v1/deps/sources", headers=headers, json={"url": "octo", "token_id": token["id"]}).status_code == 422
+    failed = _data(client.post(f"/api/v1/deps/sources/{source['id']}/sync", headers=headers), 202)
+    assert failed["sync_status"] == "failed" and "rejected" in failed["sync_error"]
+    assert _data(client.get("/api/v1/deps/tokens", headers=headers))[0]["status"] == "invalid"
+    report = _scan(client, headers)
+    assert report["status"] == "failed" and report["score"] is None
+    assert GOOD not in str(report) + str(failed)
+    # The list fetched earlier is kept, not wiped by a failing sync.
+    assert len(_repos(client, headers)) == 2
+
+
+def test_validation_and_duplicate_jobs(client, db, world):
     user = _tenant(db, "acme", "a@example.com")
     headers = _auth(client, "a@example.com")
-    assert client.post("/api/v1/deps/github", headers=headers, json={"username": "a/../b"}).status_code == 422
     assert client.patch("/api/v1/deps/settings", headers=headers, json={"cooldown_days": -1}).status_code == 422
     assert client.patch("/api/v1/deps/settings", headers=headers, json={"cooldown_days": 3}).json()["data"] == {"cooldown_days": 3}
-    _connect(client, headers)
-    for name in ("octo/..", "octo/app/../x"):
-        assert client.post("/api/v1/deps/scans", headers=headers, json={"full_name": name}).status_code == 422
-    world["private"] = True
-    assert client.post("/api/v1/deps/scans", headers=headers, json={"full_name": "octo/app"}).status_code == 403
-    world["private"] = False
+    for url in ("a/../b", "https://evil.com/octo", "octo/app/../x"):
+        assert client.post("/api/v1/deps/sources", headers=headers, json={"url": url}).status_code == 422
+    assert client.post("/api/v1/deps/sources", headers=headers, json={"url": "octo/secret"}).status_code == 404
+    source = _connect(client, headers)
     world["hold"] = True
-    body = {"full_name": "octo/app"}
+    body = {"repository_id": _repos(client, headers)[0]["id"]}
     assert client.post("/api/v1/deps/scans", headers=headers, json=body).status_code == 202
     assert client.post("/api/v1/deps/scans", headers=headers, json=body).status_code == 409
+    assert client.post(f"/api/v1/deps/sources/{source['id']}/scan", headers=headers).status_code == 409
+    sync = f"/api/v1/deps/sources/{source['id']}/sync"
+    assert client.post(sync, headers=headers).status_code == 202
+    assert client.post(sync, headers=headers).status_code == 409
     user.status = "disabled"
     user.save(db)
     assert client.get("/api/v1/deps/scans", headers=headers).status_code == 403
@@ -276,62 +408,3 @@ def test_account_and_repository_input_rejects_other_hosts():
     for bad in ("https://github.com/octo/repo", "https://evil.com/octo"):
         with pytest.raises(github_client.GithubError):
             github_client.parse_account(bad)
-
-
-def _repos(client, headers, query=""):
-    return client.get(f"/api/v1/deps/repositories{query}", headers=headers).json()["data"]
-
-
-def test_several_accounts_and_disconnect(client, db, world):
-    _tenant(db, "acme", "a@example.com")
-    _tenant(db, "globex", "g@example.com")
-    admin, outsider = _auth(client, "a@example.com"), _auth(client, "g@example.com")
-    _connect(client, admin, "https://github.com/octo")
-    _connect(client, admin, "other")
-    _connect(client, admin, "octo")  # connecting again must not duplicate
-    accounts = client.get("/api/v1/deps/github", headers=admin).json()["data"]
-    assert [a["login"] for a in accounts] == ["octo", "other"]
-
-    world["other_broken"] = True
-    data = _repos(client, admin, "?refresh=1")
-    # One failing account is reported without hiding the others.
-    assert [r["full_name"] for r in data["repositories"]] == ["octo/app"] and data["errors"][0].startswith("other:")
-
-    assert client.delete(f"/api/v1/deps/github/{accounts[0]['id']}", headers=outsider).status_code == 404
-    assert client.delete(f"/api/v1/deps/github/{accounts[0]['id']}", headers=admin).status_code == 200
-    assert _repos(client, admin)["repositories"] == []
-    assert client.post("/api/v1/deps/scans", headers=admin, json={"full_name": "octo/app"}).status_code == 403
-
-
-def test_add_repository_by_link(client, db, world):
-    _tenant(db, "acme", "a@example.com")
-    _tenant(db, "acme", "m@example.com", "member")
-    _tenant(db, "globex", "g@example.com")
-    admin, member, outsider = (_auth(client, e) for e in ("a@example.com", "m@example.com", "g@example.com"))
-    link = {"url": "https://github.com/else/lib"}
-
-    assert client.post("/api/v1/deps/repositories", headers=member, json=link).status_code == 403
-    world["private"] = True  # only affects octo/app
-    r = client.post("/api/v1/deps/repositories", headers=admin, json=link)
-    assert r.status_code == 201, r.text
-    repo_id = r.json()["data"]["added_id"]
-    # Adding twice (here through the old name) keeps one entry.
-    again = client.post("/api/v1/deps/repositories", headers=admin, json={"url": "else/old-name"})
-    assert again.json()["data"]["added_id"] == repo_id
-    listed = _repos(client, member)["repositories"]
-    assert [(x["full_name"], x["language"], x["account"]) for x in listed] == [("else/lib", "Python", None)]
-    assert _repos(client, outsider)["repositories"] == []
-    assert client.post("/api/v1/deps/scans", headers=outsider, json={"full_name": "else/lib"}).status_code == 403
-
-    scan = client.post("/api/v1/deps/scans", headers=member, json={"full_name": "else/lib"})
-    assert scan.status_code == 202, scan.text
-    assert _repos(client, admin)["repositories"][0]["latest_scan"]["id"] == scan.json()["data"]["id"]
-
-    assert client.delete(f"/api/v1/deps/repositories/{repo_id}", headers=outsider).status_code == 404
-    assert client.delete(f"/api/v1/deps/repositories/{repo_id}", headers=admin).status_code == 200
-    assert _repos(client, admin)["repositories"] == []
-    # History survives removal.
-    assert len(client.get("/api/v1/deps/scans", headers=admin).json()["data"]) == 1
-
-    private = client.post("/api/v1/deps/repositories", headers=admin, json={"url": "octo/app"})
-    assert private.status_code == 403

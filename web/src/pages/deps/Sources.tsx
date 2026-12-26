@@ -1,140 +1,114 @@
-import { useState, type FormEvent } from 'react'
+import { useState } from 'react'
 import { errorMessage } from '../../api/client'
-import { depsApi, type Connection } from '../../api/deps'
+import { depsApi, type Source } from '../../api/deps'
+import { ago, Spinner } from './shared'
 
-/** Form state for "type something, send it, show what went wrong next to the field". */
-function useSubmit(send: (value: string) => Promise<string>) {
-  const [value, setValue] = useState('')
+function SourceCard({ source, canScan, canManage, onChanged, onView }: {
+  source: Source
+  canScan: boolean
+  canManage: boolean
+  onChanged: () => Promise<void>
+  onView: (id: number) => void
+}) {
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [done, setDone] = useState('')
+  const [message, setMessage] = useState<{ text: string; bad?: boolean } | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  const syncing = source.sync_status === 'queued' || source.sync_status === 'syncing'
 
-  async function submit(event: FormEvent) {
-    event.preventDefault()
+  async function run(work: () => Promise<string>) {
     setBusy(true)
-    setError('')
-    setDone('')
+    setMessage(null)
     try {
-      setDone(await send(value))
-      setValue('')
+      const text = await work()
+      await onChanged()
+      setMessage(text ? { text } : null)
     } catch (e) {
-      setError(errorMessage(e))
+      setMessage({ text: errorMessage(e), bad: true })
     } finally {
       setBusy(false)
     }
   }
 
-  return { value, setValue, busy, error, done, submit }
-}
-
-function SourceForm(props: {
-  id: string
-  label: string
-  hint: string
-  placeholder: string
-  action: string
-  send: (value: string) => Promise<string>
-}) {
-  const form = useSubmit(props.send)
   return (
-    <form className="source-form" onSubmit={form.submit}>
-      <label htmlFor={props.id}>{props.label}</label>
-      <div>
-        <input id={props.id} placeholder={props.placeholder} value={form.value} onChange={(e) => form.setValue(e.target.value)} />
-        <button className="btn-primary small" disabled={!form.value.trim() || form.busy}>
-          {form.busy ? 'Checking…' : props.action}
-        </button>
-      </div>
-      {form.error ? (
-        <small className="field-error" role="alert">{form.error}</small>
-      ) : (
-        <small role="status">{form.done || props.hint}</small>
-      )}
-    </form>
-  )
-}
-
-function Account({ account, canManage, onRemoved }: { account: Connection; canManage: boolean; onRemoved: () => void }) {
-  const [confirming, setConfirming] = useState(false)
-  const [error, setError] = useState('')
-
-  async function remove() {
-    try {
-      await depsApi.disconnect(account.id)
-      onRemoved()
-    } catch (e) {
-      setError(errorMessage(e))
-    }
-  }
-
-  return (
-    <li className="account">
-      {account.avatar_url && <img src={account.avatar_url} alt="" />}
-      <div>
-        <strong>{account.login}</strong>
-        <small>{error || account.account_type}</small>
-      </div>
-      {canManage &&
-        (confirming ? (
-          <>
-            <button type="button" className="btn-ghost danger" onClick={remove}>Disconnect</button>
-            <button type="button" className="btn-ghost" onClick={() => setConfirming(false)}>Keep</button>
-          </>
+    <li className="card">
+      <div className="card-head">
+        {source.avatar_url ? <img src={source.avatar_url} alt="" /> : <span className="avatar">{source.target[0]}</span>}
+        <div>
+          <a href={source.url} target="_blank" rel="noreferrer"><strong>{source.target}</strong></a>
+          <small>{source.kind === 'repository' ? 'Single repository' : (source.account_type ?? 'Account')}</small>
+        </div>
+        {syncing ? (
+          <span className="pill info"><Spinner />{source.sync_status === 'queued' ? 'Queued' : 'Fetching'}</span>
+        ) : source.sync_status === 'failed' ? (
+          <span className="pill poor">Fetch failed</span>
         ) : (
-          <button type="button" className="btn-ghost" aria-label={`Disconnect ${account.login}`} onClick={() => setConfirming(true)}>
-            ✕
-          </button>
-        ))}
+          <span className="pill good">Connected</span>
+        )}
+      </div>
+
+      <p className="via">
+        {source.token ? (
+          <>🔑 via token <b>{source.token.name}</b> ••••{source.token.hint}{source.token.status === 'invalid' && <span className="pill poor">invalid</span>}</>
+        ) : (
+          '🌐 public access, no token'
+        )}
+      </p>
+
+      <dl className="counts">
+        <div><dt>Repositories fetched</dt><dd>{source.repo_count}</dd></div>
+        <div><dt>Scanned</dt><dd>{source.scanned_count}</dd></div>
+        <div><dt>Vulnerabilities</dt><dd className={source.vulnerabilities ? 'bad' : ''}>{source.vulnerabilities}</dd></div>
+      </dl>
+      <p className="muted">
+        Last fetched {ago(source.synced_at)}
+        {source.active_scans > 0 && <> · <Spinner />{source.active_scans} scan{source.active_scans > 1 ? 's' : ''} running</>}
+        {source.truncated && ' · only the first 1000 repositories are listed'}
+      </p>
+      {source.sync_error && <div className="auth-error">{source.sync_error}</div>}
+      {message && <div className={message.bad ? 'auth-error' : 'notice'} role="status">{message.text}</div>}
+
+      <div className="actions">
+        <button type="button" className="btn-ghost" onClick={() => onView(source.id)}>View repositories</button>
+        {canScan && (
+          <>
+            <button type="button" className="btn-ghost" disabled={busy || syncing} onClick={() => run(async () => { await depsApi.syncSource(source.id); return '' })}>
+              Sync now
+            </button>
+            <button
+              type="button"
+              className="btn-ghost"
+              disabled={busy || syncing || !source.repo_count}
+              onClick={() => run(async () => {
+                const r = await depsApi.scanSource(source.id)
+                return `${r.queued} scans queued.${r.left_out ? ` ${r.left_out} more: press again when these finish.` : ''}`
+              })}
+            >
+              Scan all
+            </button>
+          </>
+        )}
+        {canManage &&
+          (confirming ? (
+            <>
+              <button type="button" className="btn-ghost danger" disabled={busy} onClick={() => run(async () => { await depsApi.deleteSource(source.id); return '' })}>
+                Yes, disconnect
+              </button>
+              <button type="button" className="btn-ghost" onClick={() => setConfirming(false)}>Keep</button>
+            </>
+          ) : (
+            <button type="button" className="btn-ghost danger" onClick={() => setConfirming(true)}>Disconnect</button>
+          ))}
+      </div>
     </li>
   )
 }
 
-export default function Sources({ accounts, canManage, onChanged }: {
-  accounts: Connection[]
+export default function Sources({ sources, ...rest }: {
+  sources: Source[]
+  canScan: boolean
   canManage: boolean
-  onChanged: () => void
+  onChanged: () => Promise<void>
+  onView: (id: number) => void
 }) {
-  return (
-    <section className="panel">
-      <h2>GitHub sources</h2>
-      {accounts.length ? (
-        <ul className="accounts">
-          {accounts.map((a) => <Account key={a.id} account={a} canManage={canManage} onRemoved={onChanged} />)}
-        </ul>
-      ) : (
-        <p className="muted">
-          No GitHub account is connected yet.
-          {canManage ? ' Connect one, or add a single repository by its link.' : ' Ask a workspace admin to connect one.'}
-        </p>
-      )}
-      {canManage && (
-        <div className="source-forms">
-          <SourceForm
-            id="github-account"
-            label="Connect a GitHub account or organization"
-            placeholder="username or github.com/username"
-            hint="All its public repositories are listed. No password or token needed."
-            action="Connect"
-            send={async (value) => {
-              const added = await depsApi.connect(value)
-              onChanged()
-              return `${added.login} connected.`
-            }}
-          />
-          <SourceForm
-            id="github-repository"
-            label="Add one public repository"
-            placeholder="https://github.com/owner/repo"
-            hint="Useful for a repository outside your connected accounts."
-            action="Add repository"
-            send={async (value) => {
-              const added = await depsApi.addRepository(value)
-              onChanged()
-              return `${added.full_name} added. It is at the top of the list.`
-            }}
-          />
-        </div>
-      )}
-    </section>
-  )
+  return <ul className="cards">{sources.map((s) => <SourceCard key={s.id} source={s} {...rest} />)}</ul>
 }

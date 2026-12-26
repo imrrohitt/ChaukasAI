@@ -3,7 +3,7 @@
 from typing import Any, Callable
 
 from fastapi import HTTPException
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, SecretStr, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.controllers.base_controller import BaseController, before_action
@@ -12,18 +12,21 @@ from app.models.account_user import AccountUser
 from app.models.user import User
 from app.services.deps.deps_service import DepsError, DepsService
 from app.services.deps.github_client import GithubError
+from app.services.deps.token_vault import VaultError
 
 
-class ConnectRequest(BaseModel):
-    username: str = Field(min_length=1, max_length=200)
+class TokenRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    token: SecretStr  # never appears in logs or reprs
 
 
-class RepositoryRequest(BaseModel):
-    url: str = Field(min_length=3, max_length=300)
+class SourceRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=300)
+    token_id: int | None = None
 
 
 class ScanRequest(BaseModel):
-    full_name: str = Field(min_length=3, max_length=300)
+    repository_id: int
 
 
 class SettingsRequest(BaseModel):
@@ -51,7 +54,7 @@ class DepsController(BaseController, Authenticatable):
         try:
             # GitHub calls block, so keep them off the event loop.
             data = await run_in_threadpool(work, service)
-        except (DepsError, GithubError) as exc:
+        except (DepsError, GithubError, VaultError) as exc:
             return self.render_error(str(exc), status=exc.status)
         return self.render_json(data, status=status)
 
@@ -66,28 +69,42 @@ class DepsController(BaseController, Authenticatable):
     async def overview(self):
         return await self._run("view", lambda s: s.overview())
 
-    async def connections(self):
-        return await self._run("view", lambda s: s.connections())
+    async def status(self):
+        return await self._run("view", lambda s: s.status())
 
-    async def connect(self):
-        body = await self._body(ConnectRequest)
-        return await self._run("manage", lambda s: s.connect(body.username))
+    async def tokens(self):
+        return await self._run("view", lambda s: s.tokens())
 
-    async def disconnect(self):
-        connection_id = self.request.path_params["id"]
-        return await self._run("manage", lambda s: s.disconnect(connection_id))
+    async def add_token(self):
+        self._service("manage")  # refuse before reading a secret from the body
+        body = await self._body(TokenRequest)
+        return await self._run("manage", lambda s: s.add_token(body.name, body.token.get_secret_value()), status=201)
+
+    async def delete_token(self):
+        token_id = self.request.path_params["id"]
+        return await self._run("manage", lambda s: s.delete_token(token_id))
+
+    async def sources(self):
+        return await self._run("view", lambda s: s.sources())
+
+    async def add_source(self):
+        body = await self._body(SourceRequest)
+        return await self._run("manage", lambda s: s.add_source(body.url, body.token_id), status=201)
+
+    async def sync_source(self):
+        source_id = self.request.path_params["id"]
+        return await self._run("scan", lambda s: s.sync_source(source_id), status=202)
+
+    async def scan_source(self):
+        source_id = self.request.path_params["id"]
+        return await self._run("scan", lambda s: s.scan_source(source_id), status=202)
+
+    async def delete_source(self):
+        source_id = self.request.path_params["id"]
+        return await self._run("manage", lambda s: s.delete_source(source_id))
 
     async def repositories(self):
-        refresh = self.request.query_params.get("refresh") == "1"
-        return await self._run("view", lambda s: s.repositories(refresh))
-
-    async def add_repository(self):
-        body = await self._body(RepositoryRequest)
-        return await self._run("manage", lambda s: s.add_repository(body.url), status=201)
-
-    async def remove_repository(self):
-        repository_id = self.request.path_params["id"]
-        return await self._run("manage", lambda s: s.remove_repository(repository_id))
+        return await self._run("view", lambda s: s.repositories())
 
     async def settings(self):
         return await self._run("view", lambda s: s.settings())
@@ -98,7 +115,7 @@ class DepsController(BaseController, Authenticatable):
 
     async def start_scan(self):
         body = await self._body(ScanRequest)
-        return await self._run("scan", lambda s: s.start_scan(body.full_name), status=202)
+        return await self._run("scan", lambda s: s.start_scan(body.repository_id), status=202)
 
     async def scans(self):
         return await self._run("view", lambda s: s.scans())

@@ -6,6 +6,7 @@ export type Layer = 'malware' | 'vulnerability' | 'pin' | 'hash' | 'cooldown'
 export interface Scan {
   id: number
   repository: string
+  repository_id: number
   repository_url: string
   status: 'queued' | 'running' | 'completed' | 'failed'
   error: string | null
@@ -40,35 +41,62 @@ export interface Finding {
   kev: boolean
 }
 
-export interface Connection {
+export interface Token {
   id: number
+  name: string
+  hint: string
   login: string
-  account_type: string
   avatar_url: string | null
-  connected_at: string
+  scopes: string | null
+  status: 'active' | 'invalid'
+  last_error: string | null
+  expires_at: string | null
+  rate_limit: number | null
+  rate_remaining: number | null
+  last_used_at: string | null
+  created_at: string
+  source_count: number
+}
+
+export interface Source {
+  id: number
+  kind: 'account' | 'repository'
+  target: string
+  url: string
+  account_type: string | null
+  avatar_url: string | null
+  token: Pick<Token, 'id' | 'name' | 'hint' | 'status'> | null
+  sync_status: 'queued' | 'syncing' | 'completed' | 'failed'
+  sync_error: string | null
+  synced_at: string | null
+  truncated: boolean
+  repo_count: number
+  scanned_count: number
+  active_scans: number
+  vulnerabilities: number
 }
 
 export interface Repository {
+  id: number
   full_name: string
   description: string | null
   language: string | null
   html_url: string
+  private: boolean
   fork: boolean
   archived: boolean
   pushed_at: string | null
-  added_id: number | null
-  account: string | null
+  synced_at: string | null
+  source_id: number
+  source: string
+  token_name: string | null
   latest_scan: Scan | null
 }
 
-export interface RepositoryList {
-  repositories: Repository[]
-  errors: string[]
-  truncated: string[]
-}
-
 export interface Overview {
-  connections: Connection[]
+  sources: number
+  tokens: number
+  repositories: number
   repositories_scanned: number
   average_score: number | null
   critical: number
@@ -78,15 +106,19 @@ export interface Overview {
 
 export const depsApi = {
   overview: () => api<Overview>('/deps/overview'),
-  connections: () => api<Connection[]>('/deps/github'),
-  connect: (username: string) => api<Connection>('/deps/github', 'POST', { username }),
-  disconnect: (id: number) => api<null>(`/deps/github/${id}`, 'DELETE'),
-  repositories: (refresh = false) => api<RepositoryList>(`/deps/repositories${refresh ? '?refresh=1' : ''}`),
-  addRepository: (url: string) => api<Repository>('/deps/repositories', 'POST', { url }),
-  removeRepository: (id: number) => api<null>(`/deps/repositories/${id}`, 'DELETE'),
+  status: () => api<{ worker: boolean }>('/deps/status'),
+  tokens: () => api<Token[]>('/deps/tokens'),
+  addToken: (name: string, token: string) => api<Token>('/deps/tokens', 'POST', { name, token }),
+  deleteToken: (id: number) => api<null>(`/deps/tokens/${id}`, 'DELETE'),
+  sources: () => api<Source[]>('/deps/sources'),
+  addSource: (url: string, token_id: number | null) => api<Source>('/deps/sources', 'POST', { url, token_id }),
+  syncSource: (id: number) => api<Source>(`/deps/sources/${id}/sync`, 'POST'),
+  scanSource: (id: number) => api<{ queued: number; left_out: number }>(`/deps/sources/${id}/scan`, 'POST'),
+  deleteSource: (id: number) => api<null>(`/deps/sources/${id}`, 'DELETE'),
+  repositories: () => api<Repository[]>('/deps/repositories'),
   settings: () => api<{ cooldown_days: number }>('/deps/settings'),
   updateSettings: (cooldown_days: number) =>
     api<{ cooldown_days: number }>('/deps/settings', 'PATCH', { cooldown_days }),
-  startScan: (full_name: string) => api<Scan>('/deps/scans', 'POST', { full_name }),
+  startScan: (repository_id: number) => api<Scan>('/deps/scans', 'POST', { repository_id }),
   report: (id: number) => api<Scan & { findings: Finding[] }>(`/deps/scans/${id}`),
 }

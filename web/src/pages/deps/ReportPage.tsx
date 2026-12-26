@@ -52,7 +52,7 @@ export default function ReportPage({ scanId }: { scanId: number }) {
   const [starting, setStarting] = useState(false)
   const [rescanError, setRescanError] = useState('')
 
-  async function rescan(repository: string) {
+  async function rescan(repository: number) {
     setStarting(true)
     setRescanError('')
     try {
@@ -105,7 +105,7 @@ export default function ReportPage({ scanId }: { scanId: number }) {
         <div className="actions">
           {back}
           {canScan && (done || report.status === 'failed') && (
-            <button type="button" className="btn-primary small" disabled={starting} onClick={() => rescan(report.repository)}>
+            <button type="button" className="btn-primary small" disabled={starting} onClick={() => rescan(report.repository_id)}>
               {starting ? 'Starting…' : 'Scan again'}
             </button>
           )}

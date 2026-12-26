@@ -8,11 +8,12 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.helpers.logger import get_logger
-from app.models.deps import DepsFinding, DepsPackage, DepsRepository, DepsScan
-from app.services.deps import github_client
+from app.models.deps import DepsFinding, DepsPackage, DepsRepository, DepsScan, GithubSource
+from app.services.deps import github_client, token_access
 from app.services.deps.advisories import AdvisoryError
 from app.services.deps.analyzer import analyze
 from app.services.deps.requirements_parser import is_requirements_path, parse_requirements
+from app.services.deps.token_vault import VaultError
 
 logger = get_logger(__name__)
 
@@ -32,9 +33,16 @@ def run_scan(db: Session, scan_id: int) -> None:
 
     scan = db.get(DepsScan, scan_id)
     repo = db.get(DepsRepository, scan.repository_id)
+    token = None
     try:
+        source = db.get(GithubSource, repo.source_id) if repo.source_id else None
+        if not source or source.account_id != scan.account_id:
+            raise github_client.GithubError("This repository is no longer connected", 409)
+        token = token_access.token_for(db, source)
         with github_client.build_http_client() as http:
-            result, sha = _collect_and_analyze(http, repo, scan.cooldown_days)
+            github = github_client.GithubClient(http, token_access.secret(token))
+            result, sha = _collect_and_analyze(github, http, repo, scan.cooldown_days)
+            token_access.record_use(token, github)
         for row in result["packages"]:
             db.add(DepsPackage(account_id=scan.account_id, scan_id=scan.id, **row))
         for row in result["findings"]:
@@ -48,7 +56,9 @@ def run_scan(db: Session, scan_id: int) -> None:
         db.commit()
     except Exception as exc:
         db.rollback()
-        known = isinstance(exc, (github_client.GithubError, AdvisoryError))
+        known = isinstance(exc, (github_client.GithubError, AdvisoryError, VaultError))
+        if getattr(exc, "bad_token", False) and token:
+            token_access.mark_invalid(token, str(exc))
         logger.exception("Scan %s failed", scan_id)
         scan = db.get(DepsScan, scan_id)
         scan.status = "failed"
@@ -57,9 +67,8 @@ def run_scan(db: Session, scan_id: int) -> None:
         db.commit()
 
 
-def _collect_and_analyze(http, repo: DepsRepository, cooldown_days: int) -> tuple[dict, str]:
-    github = github_client.GithubClient(http)
-    github.get_repository(repo.full_name)  # still exists and is still public
+def _collect_and_analyze(github, http, repo: DepsRepository, cooldown_days: int) -> tuple[dict, str]:
+    github.get_repository(repo.full_name)  # still exists and is still readable
     sha = github.get_commit_sha(repo.full_name, repo.default_branch)
     tree, truncated = github.get_tree(repo.full_name, sha)
 

@@ -14,19 +14,56 @@ def _account_fk() -> Mapped[int]:
     return mapped_column(PkType, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False, index=True)
 
 
-class GithubConnection(BaseModel):
-    __tablename__ = "github_connections"
-    __table_args__ = (UniqueConstraint("account_id", "github_login", name="uq_github_connections_account_login"),)
+class GithubToken(BaseModel):
+    """A company's GitHub personal access token. Only the encrypted form is stored."""
+
+    __tablename__ = "github_tokens"
+    __table_args__ = (UniqueConstraint("account_id", "name", name="uq_github_tokens_account_name"),)
 
     id: Mapped[int] = mapped_column(PkType, primary_key=True, autoincrement=True)
     account_id: Mapped[int] = _account_fk()
-    connected_by_user_id: Mapped[Optional[int]] = mapped_column(
+    created_by_user_id: Mapped[Optional[int]] = mapped_column(
         PkType, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    token_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    token_hint: Mapped[str] = mapped_column(String(8), nullable=False)
     github_login: Mapped[str] = mapped_column(String(100), nullable=False)
-    github_id: Mapped[int] = mapped_column(PkType, nullable=False)
-    account_type: Mapped[str] = mapped_column(String(30), nullable=False)
     avatar_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    scopes: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)  # classic tokens only
+    status: Mapped[str] = mapped_column(String(20), nullable=False)  # active|invalid
+    last_error: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    rate_limit: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    rate_remaining: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class GithubSource(BaseModel):
+    """A GitHub user, organization or single repository the company connected, with or without a token."""
+
+    __tablename__ = "github_sources"
+    __table_args__ = (UniqueConstraint("account_id", "kind", "target", name="uq_github_sources_account_target"),)
+
+    id: Mapped[int] = mapped_column(PkType, primary_key=True, autoincrement=True)
+    account_id: Mapped[int] = _account_fk()
+    token_id: Mapped[Optional[int]] = mapped_column(
+        PkType, ForeignKey("github_tokens.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    created_by_user_id: Mapped[Optional[int]] = mapped_column(
+        PkType, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)  # account|repository
+    target: Mapped[str] = mapped_column(String(200), nullable=False)  # login or owner/name
+    account_type: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)  # User|Organization
+    avatar_url: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    sync_status: Mapped[str] = mapped_column(String(20), nullable=False)  # queued|syncing|completed|failed
+    sync_error: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    sync_requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    repo_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
@@ -36,13 +73,20 @@ class DepsRepository(BaseModel):
 
     id: Mapped[int] = mapped_column(PkType, primary_key=True, autoincrement=True)
     account_id: Mapped[int] = _account_fk()
+    # The source that brought this repository in. NULL: disconnected (scan history stays).
+    source_id: Mapped[Optional[int]] = mapped_column(
+        PkType, ForeignKey("github_sources.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     full_name: Mapped[str] = mapped_column(String(200), nullable=False)
     default_branch: Mapped[str] = mapped_column(String(255), nullable=False)
     html_url: Mapped[str] = mapped_column(String(512), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     language: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
-    # Set when someone added this repository by link; cleared when removed (scan history stays).
-    added_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_private: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_fork: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    pushed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
