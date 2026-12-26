@@ -46,6 +46,14 @@ def get_database_config(env: str | None = None) -> dict[str, Any]:
     return merged
 
 
+def _with_driver(url: str) -> str:
+    """Name the installed driver: a bare postgresql:// URL means psycopg 3 from SQLAlchemy 2.1 on."""
+    scheme, separator, rest = url.partition("://")
+    if separator and scheme in ("postgres", "postgresql"):
+        return f"postgresql+psycopg2://{rest}"
+    return url
+
+
 def build_database_url(config: dict[str, Any] | None = None) -> str:
     """
     Build SQLAlchemy DATABASE_URL from database.yml-style config.
@@ -54,17 +62,14 @@ def build_database_url(config: dict[str, Any] | None = None) -> str:
     """
     url = os.environ.get("DATABASE_URL", "").strip()
     if url:
-        return url
+        return _with_driver(url)
     if config is None:
         config = get_database_config()
-    adapter = (config.get("adapter") or "postgresql").replace("postgresql", "postgresql")
-    if adapter == "postgresql":
-        adapter = "postgresql"
+    adapter = config.get("adapter") or "postgresql"
     username = config.get("username", "postgres")
     password = config.get("password", "")
     host = config.get("host", "localhost")
     port = config.get("port", 5432)
     database = config.get("database", "myapp_development")
-    if password:
-        return f"postgresql://{username}:{password}@{host}:{port}/{database}"
-    return f"postgresql://{username}@{host}:{port}/{database}"
+    credentials = f"{username}:{password}" if password else username
+    return _with_driver(f"{adapter}://{credentials}@{host}:{port}/{database}")
