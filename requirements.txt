@@ -5,41 +5,41 @@
 fastapi==0.168.5
 # Pinned so a fresh install cannot fall back to a release with known advisories
 starlette==1.11.2
-uvicorn[standard]==0.32.1
+uvicorn[standard]==0.58.0
 
 # Database
-sqlalchemy==2.0.36
-alembic==1.14.0
-psycopg2-binary==2.9.10
+sqlalchemy==2.1.10
+alembic==1.20.1
+psycopg2-binary==2.9.13
 
 # Validation & serialization
-pydantic==2.10.3
-pydantic-settings==2.6.1
-email-validator==2.2.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+email-validator==2.4.0
 
 # Authentication
 python-jose[cryptography]==3.5.0
-passlib==1.7.4
+passlib==1.9.6
 bcrypt==4.2.1
 
 # Background jobs
-celery[redis]==5.4.0
+celery[redis]==5.7.0
 # kombu 5.6+ needs redis-py 6.1+, which would stop the worker from starting
 kombu==5.5.4
 redis==5.2.1
 
 # Environment & CLI
-python-dotenv==1.2.2
-click==8.1.7
+python-dotenv==1.2.4
+click==8.5.1
 
 # Testing
-pytest==9.1.1
-pytest-asyncio==1.3.0
-httpx==0.28.1
+pytest==9.2.0
+pytest-asyncio==1.5.0
+httpx==0.29.0
 
 # Utilities
 packaging==26.4
 python-multipart==0.0.37
-pyyaml==6.0.2
+pyyaml==6.0.5
 # Fernet encryption for stored GitHub tokens (also pulled in by python-jose).
 cryptography==51.0.1
