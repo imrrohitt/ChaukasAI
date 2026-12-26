@@ -1,41 +1,185 @@
-# Chaukas AI
+<div align="center">
 
-Chaukas AI is a workspace platform for **security**, **AI agents**, and **LLM systems**. The product is built module by module. Each module owns its tables, APIs, and UI, and sits on the same tenant, auth, and job platform.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.webp">
+  <img src="docs/assets/logo-light.webp" alt="Chaukas AI" width="520">
+</picture>
 
-The repository today ships the platform foundation, the **Identity** module, and **Chaukas Deps**. Further security, agent, and LLM modules are added here as they land.
+<h3>A modular workspace platform for security, AI agents and LLM systems</h3>
+
+<p>
+First module: <b>Chaukas Deps</b> finds risky Python dependencies in your GitHub repositories<br>
+and tells you what to fix first, without ever running your code.
+</p>
+
+<p>
+  <img alt="Python 3.11 | 3.12" src="https://img.shields.io/badge/Python-3.11%20%7C%203.12-1D4ED8?style=flat-square&logo=python&logoColor=white">
+  <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-0.115-2563EB?style=flat-square&logo=fastapi&logoColor=white">
+  <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-SQLAlchemy%202-1E40AF?style=flat-square&logo=postgresql&logoColor=white">
+  <img alt="Celery" src="https://img.shields.io/badge/Celery-Redis-3B82F6?style=flat-square&logo=celery&logoColor=white">
+  <img alt="React 19" src="https://img.shields.io/badge/React-19-60A5FA?style=flat-square&logo=react&logoColor=white">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.9-2563EB?style=flat-square&logo=typescript&logoColor=white">
+</p>
+
+<p>
+  <a href="#quick-start"><b>Quick start</b></a> ·
+  <a href="#chaukas-deps"><b>Chaukas Deps</b></a> ·
+  <a href="#architecture"><b>Architecture</b></a> ·
+  <a href="#api-reference"><b>API</b></a> ·
+  <a href="#configuration"><b>Configuration</b></a> ·
+  <a href="#contributing"><b>Contributing</b></a>
+</p>
+
+<br>
+
+<img src="docs/assets/screenshots/overview.jpg" alt="Chaukas Deps overview: tokens, repositories, health score, findings by severity and latest scans" width="900">
+
+<sub>All screenshots use demo data.</sub>
+
+</div>
+
+---
+
+## Why Chaukas
+
+Security, agent and LLM tools usually arrive as separate products, each with its own logins, roles and job runners. Chaukas puts them on **one platform**: every module shares the same tenants, authentication, permissions, background jobs and audit trail, and brings only its own tables, APIs and screens.
+
+| | |
+| --- | --- |
+| **Multi-tenant by default** | Every tenant-owned record is scoped by `account_id` |
+| **Role-based access** | `resource:action` permissions, checked on each request |
+| **Background jobs** | Celery and Redis, with live progress in the UI |
+| **Secrets kept safe** | Company GitHub tokens are encrypted at rest and never returned by the API |
+| **Module-first** | A new module is a set of models, services, routes and one sidebar entry |
 
 ## Modules
 
-| Module | Status | What it covers |
+| | Module | Status | What it covers |
+| :---: | --- | --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/mark-dark.webp"><img src="docs/assets/mark-light.webp" alt="" width="28"></picture> | **Platform** | ✅ Available | FastAPI service, PostgreSQL, migrations, Celery, Redis rate limits, structured logging |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/mark-dark.webp"><img src="docs/assets/mark-light.webp" alt="" width="28"></picture> | **Identity** | ✅ Available | Tenants, company profile, users, roles, permissions, login |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/mark-dark.webp"><img src="docs/assets/mark-light.webp" alt="" width="28"></picture> | **[Chaukas Deps](#chaukas-deps)** | ✅ Available | Dependency scanning for GitHub repositories, health score, prioritized fixes |
+| | Security | 🗓️ Planned | Further security modules |
+| | AI agents | 🗓️ Planned | Agent modules |
+| | LLM systems | 🗓️ Planned | LLM modules |
+
+## Chaukas Deps
+
+Connect a GitHub organization, user or repository. Chaukas Deps reads the `requirements*.txt` and `requirements/*.txt` files **as text**, checks every listed package against public security data, and ranks what to fix. Nothing from your repository is installed or executed.
+
+### Five layers of protection
+
+| Layer | What it flags | Points lost |
 | --- | --- | --- |
-| Platform | Shipped | FastAPI service, PostgreSQL, migrations, Celery, Redis rate limits, structured logging |
-| Identity | Shipped | Tenants, company profile, users, roles, permissions, bearer tokens, login |
-| Chaukas Deps | Shipped (reports) | GitHub repositories (public, or private with a company token), `requirements*.txt` scan, health score, prioritized findings |
-| Security | Planned | Added in a later module |
-| AI agents | Planned | Added in a later module |
-| LLM systems | Planned | Added in a later module |
+| **Malware** | Packages listed as malicious in OSV.dev | Score is capped at 10 |
+| **Vulnerability** | Known CVE, GHSA and PYSEC records, marked when actively exploited | Up to 60 |
+| **Version pin** | Requirements not pinned to an exact version | Up to 20 |
+| **Hash verify** | Requirements without hashes | Up to 10 |
+| **Cooldown** | Releases newer than your waiting period (7 days by default) | Up to 9 |
 
-When a module ships, add a row here and a short section under [Module notes](#module-notes). Do not describe work that is not in the tree.
+Every scan starts at **100** and subtracts these, giving one health score per repository.
 
-## Stack
+### A tour
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/assets/screenshots/report.jpg" alt="Scan report with health score, data sources and findings per layer">
+<p><b>Report.</b> Score, what changed since the last run, the data it was checked against, and fixes in priority order.</p>
+</td>
+<td width="50%" valign="top">
+<img src="docs/assets/screenshots/history.jpg" alt="Health score over time and scan history">
+<p><b>History.</b> Every run is kept: score trend, new and fixed findings, commit, who started it and how long it took.</p>
+</td>
+</tr>
+<tr>
+<td colspan="2">
+<img src="docs/assets/screenshots/repositories.jpg" alt="Repositories with the token each one uses, last score and scan actions">
+<p><b>Repositories.</b> See which token reads each repository, map a different one, scan it and open its report.</p>
+</td>
+</tr>
+</table>
+
+| Page | What you do there |
+| --- | --- |
+| **Overview** `/deps` | Totals, severity breakdown, repositories that need attention, broken connections |
+| **Tokens** `/deps/tokens` | Create, test, edit and delete company GitHub tokens |
+| **GitHub** `/deps/github` | Add, edit, sync and remove organizations, users and repositories |
+| **Repositories & scans** `/deps/repositories` | Map tokens to repositories, scan, open reports and history |
+
+### Where the data comes from
+
+| Source | Used for |
+| --- | --- |
+| [OSV.dev](https://osv.dev) | Vulnerability and malicious-package records |
+| [PyPI](https://pypi.org) | Published versions and release dates |
+| [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) | Flaws that attackers are exploiting now |
+| [EPSS](https://www.first.org/epss/) | Probability that a flaw will be exploited |
+
+Each report records what these sources returned during that run, and the **(i)** buttons in the UI explain every term.
+
+### How a scan runs
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant W as Web app
+    participant A as API
+    participant Q as Celery worker
+    participant G as GitHub
+    participant S as OSV · PyPI · KEV · EPSS
+
+    U->>W: Scan repository
+    W->>A: POST /api/v1/deps/scans
+    A->>Q: Queue job
+    Q->>G: Read requirement files
+    Q->>S: Look up names and versions
+    Q->>Q: Rank findings, score 0 to 100
+    W->>A: Poll until finished
+    A-->>W: Report
+```
+
+### Security and privacy
+
+- Repository code is **never installed or executed**; only the files a scan needs are read.
+- Tokens are encrypted (Fernet) before they reach the database, shown only as their last four characters, and sent only to `api.github.com`.
+- Package names and versions, including those from private repositories, are looked up on OSV.dev and PyPI.
+- Every company member with `deps:view` can see repository names and reports, private repositories included.
+
+Use a [fine-grained token](https://github.com/settings/personal-access-tokens/new) with **Contents: Read** and **Metadata: Read**, and nothing else.
+
+### Current limits
+
+Only packages written in requirement files are checked, not their transitive dependencies. A scan covers up to 400 requirement lines. A company can store 20 tokens and connect 50 GitHub entries. Fix pull requests, "Login with GitHub", CI checks, alerts and scheduled rescans are **not built yet**.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["React + Vite<br/>web/"] -- "REST + JWT" --> API["FastAPI<br/>auth · rate limit · RBAC"]
+    API --> SVC["Services<br/>app/services/"]
+    SVC --> DB[("PostgreSQL")]
+    API -- "queue" --> REDIS[("Redis")]
+    REDIS --> WORKER["Celery worker<br/>app/jobs/"]
+    WORKER --> DB
+    WORKER --> EXT["GitHub · OSV · PyPI<br/>CISA KEV · EPSS"]
+```
 
 | Concern | Technology |
 | --- | --- |
-| API | FastAPI, Uvicorn |
+| API | FastAPI, Uvicorn, Pydantic |
 | Data | PostgreSQL, SQLAlchemy 2.0, Alembic |
 | Jobs | Celery 5, Redis, Celery Beat |
-| Auth | JWT access and refresh tokens (`Authorization: Bearer`), bcrypt passwords |
-| Access | Account-scoped roles and `resource:action` permissions |
-| Limits | Redis sliding window, per user or IP |
-| Web | React, Vite, TypeScript (`web/`) |
+| Auth | JWT access and refresh tokens, bcrypt |
+| Web | React 19, TypeScript, Vite |
+| Tests | pytest, in-memory SQLite |
 
-Python **3.11 or 3.12**. PostgreSQL and Redis are required for a full local stack. Tests use in-memory SQLite and do not need Redis.
+<details>
+<summary><b>Repository layout</b></summary>
 
-## Repository layout
-
-```
+```text
 main.py                  API app, middleware, /health
-manage.py                Server, database, workers, generators
+manage.py                Server, database, worker, generators
 config/                  Settings, routes, database, Celery, logging
 app/controllers/         HTTP actions
 app/models/              SQLAlchemy models
@@ -43,222 +187,204 @@ app/services/            Business logic
 app/jobs/                Celery tasks (*_job.py)
 db/migrations/           Alembic revisions
 db/seeds.py              Idempotent seed data
-web/                     React app: dashboard, sidebar, profile, Chaukas Deps
-tests/                   pytest
+web/                     React app
+tests/                   pytest suite
+docs/assets/             Logos and screenshots
 ```
 
-Routes live in `config/routes.py`. New module endpoints are registered there.
+</details>
 
-## Getting started
+## Quick start
+
+**You need:** Python 3.11 or 3.12, Node.js 20.19+ (or 22.12+), PostgreSQL and Redis.
+
+**1. Clone and install**
 
 ```bash
+git clone https://github.com/imrrohitt/ChaukasAI.git
+cd ChaukasAI
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+```
 
+**2. Configure** (then set your PostgreSQL user and password in `config/database.yml`)
+
+```bash
 cp .env.example .env
 cp config/database.yml.example config/database.yml
+```
 
+**3. Prepare the database and start the API**
+
+```bash
 createdb niyam0_development
 python manage.py db migrate
 python manage.py db seed
 python manage.py runserver
 ```
 
-API: `http://localhost:8000`  
-Docs (when `DEBUG=true`): `http://localhost:8000/docs`
-
-Web app:
+**4. Start the web app** in a second terminal
 
 ```bash
-cd web
-npm install
-npm run dev
+cd web && npm install && npm run dev
 ```
 
-UI: `http://localhost:5173`. Vite proxies `/api` to the API. After login the sidebar shows **Dashboard**, **Chaukas Deps**, and **Profile**.
-
-Optional, in other terminals:
+**5. Start the background worker** in a third terminal
 
 ```bash
 python manage.py worker
-python manage.py scheduler
 ```
 
-## Identity module
+| Service | URL |
+| --- | --- |
+| Web app | http://localhost:5173 |
+| API | http://localhost:8000 |
+| Interactive API docs (when `DEBUG=true`) | http://localhost:8000/docs |
 
-Tenants are `accounts`. A user belongs to a tenant through `account_users` and receives one or more roles. Company profile (name, locale, timezone, departments) is stored on the account.
+Sign in with `admin@example.com` / `password123`.
 
-Login returns a bearer access token and a refresh token. Protected routes read `Authorization: Bearer <access_token>`. The access token carries the primary role and workspace permission keys.
+> [!WARNING]
+> The seed creates demo users that all share this password. It is for local development only; change or remove them before any shared environment.
 
-| Method | Path | Auth | Purpose |
-| --- | --- | --- | --- |
-| GET | `/health` | none | Liveness |
-| POST | `/api/v1/auth/login` | none | Email and password. Returns user and tokens |
-| POST | `/api/v1/auth/refresh` | none | New access token from a refresh token |
-| GET | `/api/v1/profile` | bearer | Current user, tenant, roles, permissions |
-| GET | `/api/v1/account/members` | bearer | Active members of the tenant |
-| GET | `/api/v1/account/organization_settings` | bearer | Company profile |
-| PATCH | `/api/v1/account/organization_settings` | bearer | Update company name, locale, departments |
-| GET | `/api/v1/reference/countries` | bearer | Country catalog |
+> [!NOTE]
+> Without a worker, jobs run inside the web process. That is fine for local development, and the UI shows **Background worker off**.
 
-There is no public sign-up. Accounts and users are created by seed data or by an admin flow that will be added later.
+## Configuration
 
-Responses use one envelope:
+Settings load from `.env`, which is not committed. `DATABASE_URL` overrides `config/database.yml`.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `APP_NAME` | `Niyam0` | Service title |
+| `APP_ENV` | `development` | Selects the `database.yml` section |
+| `DEBUG` | `true` | API docs and open CORS |
+| `SECRET_KEY` | placeholder | Application secret |
+| `JWT_SECRET_KEY` | placeholder | Token signing secret |
+| `TOKEN_ENCRYPTION_KEY` | empty | Encrypts stored GitHub tokens |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | Access token lifetime |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | `7` | Refresh token lifetime |
+| `DATABASE_URL` | from `database.yml` | PostgreSQL URL override |
+| `REDIS_URL` | `redis://localhost:6379/0` | Rate limiter and cache |
+| `CELERY_BROKER_URL` | `redis://localhost:6379/2` | Job queue |
+| `GITHUB_TOKEN` | empty | Optional public-read token, raises GitHub's rate limit |
+| `TRUST_PROXY_HEADERS` | `false` | Read the client address from `X-Forwarded-For`; only behind your own proxy |
+| `RATE_LIMIT_ENABLED` | `true` | Toggle rate limiting |
+| `RATE_LIMIT_REQUESTS_PER_MINUTE` | `100` | Limit per user or IP |
+| `LOG_LEVEL` | `INFO` | Log level |
+| `LOG_COLOR` | `true` | Colored console output |
+| `LOG_SQL` | `true` | Log SQL statements |
+
+> [!IMPORTANT]
+> With `APP_ENV=production` the app refuses to start unless `SECRET_KEY`, `JWT_SECRET_KEY` and `TOKEN_ENCRYPTION_KEY` are random values of at least 32 characters. Changing `TOKEN_ENCRYPTION_KEY` makes saved tokens unreadable.
+
+## Command line
+
+| Command | Purpose |
+| --- | --- |
+| `python manage.py runserver` | API with auto-reload |
+| `python manage.py worker` | Celery worker |
+| `python manage.py scheduler` | Celery Beat |
+| `python manage.py db migrate` | Apply migrations |
+| `python manage.py db rollback` | Roll back one step |
+| `python manage.py db seed` | Load seed data |
+| `python manage.py db status` | Current revision |
+| `python manage.py routes` | List routes |
+| `pytest` | Run the tests |
+
+After pulling new changes, run `python manage.py db migrate` and `python manage.py db seed`, then restart the worker.
+
+## API reference
+
+All endpoints live under `/api/v1` and answer in one envelope:
 
 ```json
 { "success": true, "data": {} }
 { "success": false, "error": "message", "code": 401 }
 ```
 
-Local seed password for every demo user is `password123`. Change it before any shared environment.
-
-| Email | Role |
-| --- | --- |
-| `admin@example.com` | admin and superadmin |
-| `recruiter@example.com` | recruiter |
-| `hm@example.com` | hiring_manager |
-| `coordinator@example.com` | coordinator |
-| `interviewer@example.com` | interviewer |
-| `sourcer@example.com` | sourcer |
-| `approver@example.com` | approver |
-| `jobadmin@example.com` | job_admin |
-| `basic@example.com` | member |
-
-Tenant created by seed: **Acme Corp** (`acme-corp`).
+Protected routes expect `Authorization: Bearer <access_token>`.
 
 ```bash
-curl -X POST localhost:8000/api/v1/auth/login \
+curl -X POST http://localhost:8000/api/v1/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"admin@example.com","password":"password123"}'
 ```
 
-## Chaukas Deps module
+<details>
+<summary><b>Identity endpoints</b></summary>
 
-Chaukas Deps is the first security module (`/deps` in the sidebar). A company connects GitHub **sources**, a background job fetches their repositories, and a scan reads `requirements*.txt` and `requirements/*.txt` as text. Nothing from a repository is installed or executed.
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| GET | `/health` (no `/api/v1` prefix) | none | Liveness |
+| POST | `/auth/login` | none | Returns user and tokens |
+| POST | `/auth/refresh` | none | New access token |
+| GET | `/profile` | bearer | Current user, tenant, roles, permissions |
+| GET | `/account/members` | bearer | Active members |
+| GET | `/account/organization_settings` | bearer | Company profile |
+| PATCH | `/account/organization_settings` | bearer | Update company profile |
+| GET | `/reference/countries` | bearer | Country list |
 
-The sidebar has four pages under Chaukas Deps: **Overview** (`/deps`), **Tokens** (create, test, edit, delete), **GitHub** (add, edit, sync, delete) and **Repositories & scans** (scan, history, and mapping a token to particular repositories). A repository's mapped token overrides the token of the GitHub entry it came from.
+There is no public sign-up. Sign-in allows 10 attempts per email and address in 15 minutes.
 
-**Connecting GitHub** ("+ Add from GitHub"):
+</details>
 
-1. Pick a saved token, add a new personal access token, or continue without one (public repositories only).
-2. Paste an organization, user or repository link.
-3. The `niyam0.deps_sync` job fetches the repositories; the screen shows the count as it runs.
+<details>
+<summary><b>Chaukas Deps endpoints</b> (paths under <code>/api/v1/deps</code>)</summary>
 
-A company can store up to 20 tokens and connect up to 50 sources. Tokens are encrypted (Fernet) before they are written to `github_tokens`, are never returned by the API (only the last four characters), and are only sent to `api.github.com`. Use a fine-grained token with **Contents: Read** and **Metadata: Read**. Set `TOKEN_ENCRYPTION_KEY` in production; development falls back to `SECRET_KEY`, and changing the key makes saved tokens unreadable. Every member of the company with `deps:view` sees the repository names and reports, including those of private repositories.
-
-The scan checks five layers and stores a health score plus prioritized findings:
-
-| Layer | What it flags |
-| --- | --- |
-| Malware | Packages listed as malicious in OSV.dev |
-| Vulnerability | Known CVEs and GHSA records, with CISA KEV and EPSS when those feeds are available |
-| Pin | Requirements that are not pinned to an exact version |
-| Hash | Requirements that do not include hashes |
-| Cooldown | Releases newer than the company cooldown (7 days by default) |
-
-Only packages written in those requirement files are checked, not their transitive dependencies. A scan is capped at 400 requirement lines. Package names and versions (also from private repositories) are looked up on OSV.dev and PyPI.
-
-| Method | Path (under `/api/v1/deps`) | Permission |
+| Method | Path | Permission |
 | --- | --- | --- |
-| GET | `/overview`, `/status`, `/tokens`, `/sources`, `/repositories`, `/repositories/{id}`, `/settings`, `/scans`, `/scans/{id}` | `deps:view` |
+| GET | `/overview`, `/status`, `/tokens`, `/sources`, `/settings` | `deps:view` |
+| GET | `/repositories`, `/repositories/{id}`, `/scans`, `/scans/{id}` | `deps:view` |
 | POST | `/scans`, `/sources/{id}/sync`, `/sources/{id}/scan` | `deps:scan` |
 | POST | `/tokens`, `/tokens/{id}/check`, `/sources`, `/mapping` | `deps:manage` |
 | GET | `/tokens/{id}/repositories` | `deps:manage` |
-| PATCH | `/tokens/{id}`, `/sources/{id}` | `deps:manage` |
+| PATCH | `/tokens/{id}`, `/sources/{id}`, `/settings` | `deps:manage` |
 | DELETE | `/tokens/{id}`, `/sources/{id}` | `deps:manage` |
-| PATCH | `/settings` | `deps:manage` |
 
-Every role can view. `member` and `basic` can also sync and scan. Tokens, sources and the cooldown need `deps:manage` (`admin`, `superadmin`, `site_admin`, `job_admin`).
+Every role can view. `member` and `basic` can also sync and scan. `deps:manage` belongs to `admin`, `superadmin`, `site_admin` and `job_admin`.
 
-**What a scan is checked against.** OSV.dev (CVE, GHSA, PYSEC and malicious-package records), PyPI (versions and release dates), CISA KEV (actively exploited flaws) and EPSS (chance of exploitation). Each run records what these returned (`summary.sources`), the report shows it, and "i" buttons in the UI explain the terms. The texts live in `web/src/pages/deps/glossary.tsx`.
+</details>
 
-**Scan history.** Every run is kept: score, findings, commit, who started it and how long it took. A repository's page (`/deps/repos/{id}`, API `GET /repositories/{id}`, permission `deps:view`) lists the runs with what each one added and fixed compared with the previous scored run, and charts the score. Disconnecting a source keeps the history, and a repository renamed on GitHub keeps it too.
+## Roadmap
 
-Run the background worker with `python manage.py worker`. Without one, jobs run inside the web process (meant for local development) and the page shows "Background worker off". Not built yet: fix pull requests, "Login with GitHub", CI check, alerts.
+- [x] Platform, tenants, authentication and permissions
+- [x] Chaukas Deps: GitHub connections, scans, health score, reports and history
+- [ ] Scheduled rescans
+- [ ] Email and Slack alerts
+- [ ] CI check
+- [ ] Automated fix pull requests
+- [ ] More security, AI agent and LLM modules
 
-After pulling this module run `python manage.py db migrate` and `python manage.py db seed`.
+## Contributing
 
-## Configuration
+Issues and pull requests are welcome. Please run `pytest` and `npm run build` (inside `web/`) before opening one.
 
-With `APP_ENV=production` the app refuses to start unless `SECRET_KEY`, `JWT_SECRET_KEY` and `TOKEN_ENCRYPTION_KEY` are random values of at least 32 characters. Sign-in allows 10 attempts per email and address in 15 minutes.
-
-Settings load from `.env`. `.env` is not committed. `DATABASE_URL` overrides `config/database.yml`.
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `APP_NAME` | `Niyam0` | Service title |
-| `APP_ENV` | `development` | Selects the `database.yml` section |
-| `DEBUG` | `true` | OpenAPI docs and open CORS |
-| `SECRET_KEY` | placeholder | Change outside local use |
-| `JWT_SECRET_KEY` | placeholder | Change outside local use |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | Access token lifetime |
-| `REFRESH_TOKEN_EXPIRE_DAYS` | `7` | Refresh token lifetime |
-| `DATABASE_URL` | from `database.yml` | Postgres URL override |
-| `REDIS_URL` | `redis://localhost:6379/0` | Rate limiter and cache |
-| `CELERY_BROKER_URL` | `redis://localhost:6379/2` | Celery broker |
-| `LOG_LEVEL` | `INFO` | Log level |
-| `LOG_COLOR` | `true` | ANSI colors in the console |
-| `LOG_SQL` | `true` | Colored SQL lines |
-| `RATE_LIMIT_ENABLED` | `true` | Toggle rate limiting |
-| `RATE_LIMIT_REQUESTS_PER_MINUTE` | `100` | Window size per user or IP |
-| `GITHUB_TOKEN` | empty | Optional public-read token for Chaukas Deps |
-| `TOKEN_ENCRYPTION_KEY` | empty | Encrypts stored company GitHub tokens; required in production |
-| `TRUST_PROXY_HEADERS` | `false` | Read the client address from `X-Forwarded-For`; only behind your own proxy |
-
-## Commands
-
-| Command | Purpose |
-| --- | --- |
-| `python manage.py runserver` | API with reload |
-| `python manage.py db migrate` | Apply migrations |
-| `python manage.py db rollback` | Roll back one step |
-| `python manage.py db seed` | Run seeds |
-| `python manage.py db status` | Current revision |
-| `python manage.py routes` | Print routes |
-| `python manage.py worker` | Celery worker |
-| `python manage.py scheduler` | Celery Beat |
-| `pytest` | Tests |
-
-## Module notes
-
-### Platform
-
-Request path: auth middleware (JWT into `request.state.current_user`), rate limit, request log, then the route in `config/routes.py`. Controllers call services. Services return `success()` or `failure()`. Models inherit `BaseModel`.
-
-SQL is logged by the app logger when `LOG_SQL=true`: SELECT blue, INSERT green, UPDATE yellow, DELETE red. SQLAlchemy engine echo stays off so those lines are not duplicated.
-
-### Identity
-
-Tables: `accounts`, `users`, `account_users`, `roles`, `account_user_roles`, `permissions`, `role_permissions`, `departments`.
-
-`admin`, `superadmin`, and `site_admin` bypass permission checks. Other roles use the keys stored on the access token and resolved again from the database for the current tenant.
-
-### Chaukas Deps
-
-Sidebar entry: **Chaukas Deps**. New modules register the same way in `web/src/modules.ts` and get a route in `web/src/layout/AppShell.tsx`.
-
-Tables: `github_tokens`, `github_sources`, `deps_repositories`, `deps_scans`, `deps_packages`, `deps_findings`, `audit_logs`. Every row is scoped by `account_id`. Stored tokens are encrypted; the API returns only a hint.
-
-Code lives in `app/controllers/deps_controller.py`, `app/services/deps/`, `app/jobs/deps_scan_job.py`, and `app/jobs/deps_sync_job.py`. The UI is under `web/src/pages/deps/`.
-
-## Adding a module
+<details>
+<summary><b>Adding a new module</b></summary>
 
 1. Add models under `app/models/` and export them from `app/models/__init__.py`.
-2. Add a migration with `python manage.py generate migration <name>`, then `python manage.py db migrate`.
-3. Put business rules in `app/services/` and HTTP in `app/controllers/`.
-4. Register routes in `config/routes.py`.
-5. Extend `db/seeds.py` if the module needs starter data.
-6. Add tests under `tests/`.
-7. If the module has UI, add a sidebar entry in `web/src/modules.ts` and a page under `web/src/pages/`.
-8. Update the [Modules](#modules) table and add a subsection under [Module notes](#module-notes).
+2. Create a migration with `python manage.py generate migration <name>`, then run `python manage.py db migrate`.
+3. Put business rules in `app/services/` and HTTP handling in `app/controllers/`.
+4. Register routes in `config/routes.py`, and protect them with `authenticate_user()` and `require_permission(...)`.
+5. Add `account_id` to every tenant-owned record.
+6. Extend `db/seeds.py` if the module needs starter data.
+7. Add tests under `tests/`.
+8. For UI, add a sidebar entry in `web/src/modules.ts`, pages under `web/src/pages/` and routes in `web/src/layout/AppShell.tsx`.
+9. Add the module to the [Modules](#modules) table.
 
-Tenant-owned records include `account_id`. Authenticated routes call `authenticate_user()` and `require_permission(...)` where a permission applies.
+</details>
 
-## Tests
+---
 
-```bash
-pytest
-```
+<div align="center">
 
-Tests create a fresh SQLite schema per test and disable rate limiting.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/mark-dark.webp">
+  <img src="docs/assets/mark-light.webp" alt="Chaukas AI mark" width="64">
+</picture>
+
+<b>Chaukas AI</b><br>
+<sub><i>Chaukas</i> (चौकस) means vigilant.</sub>
+
+</div>
